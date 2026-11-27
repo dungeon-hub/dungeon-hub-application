@@ -22,7 +22,15 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.MethodOrderer
+import org.junit.jupiter.api.Order
+import org.junit.jupiter.api.TestMethodOrder
 
+/**
+ * The scheduler-cancel test mutates the state of the scheduler shared by all [ConfigFile]s,
+ * so it must run last and not influence the other tests.
+ */
+@TestMethodOrder(MethodOrderer.OrderAnnotation::class)
 class ConfigFileTest {
     private enum class TestProperty(override val readableName: Key) : ChoiceEnum {
         TOKEN("test.token".toKey()),
@@ -280,7 +288,8 @@ class ConfigFileTest {
         callerJob.cancel()
         config.releaseWrite.complete(Unit)
 
-        // The write runs on the scheduler's thread pool, but must stay cancellable by the caller.
+        // The blocking write itself cannot be interrupted, but the cancellation must still
+        // surface to the caller instead of the save completing normally.
         val thrown = outcome.await()
         assertTrue(
             thrown is CancellationException,
@@ -289,6 +298,34 @@ class ConfigFileTest {
     }
 
     @Test
+    fun `saving is skipped when the caller is cancelled before the write starts`() = runBlocking {
+        val config = TestConfigFile(file)
+
+        val callerJob = Job()
+        val outcome = CompletableDeferred<Throwable?>()
+
+        launch(callerJob) {
+            // Cancel while the save is still queued: the write must never be started at all.
+            callerJob.cancel()
+            try {
+                config.saveProperties()
+                outcome.complete(null)
+            } catch (e: CancellationException) {
+                outcome.complete(e)
+            }
+        }
+
+        val thrown = outcome.await()
+        assertTrue(
+            thrown is CancellationException,
+            "Saving must be cancelled with the caller, but it completed normally: $thrown"
+        )
+        assertEquals(0, config.writes, "A cancelled caller must not cause a write")
+        assertFalse(file.exists(), "A cancelled caller must not write the config file")
+    }
+
+    @Test
+    @Order(Int.MAX_VALUE)
     fun `saving still works after the scheduler was cancelled`() = runBlocking {
         val config = TestConfigFile(file)
 
