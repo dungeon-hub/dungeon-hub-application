@@ -1,6 +1,8 @@
 package net.dungeonhub.application.config
 
 import dev.kordex.core.commands.application.slash.converters.ChoiceEnum
+import dev.kordex.core.utils.scheduling.Scheduler
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -59,7 +61,10 @@ abstract class ConfigFile<T : ChoiceEnum> : StartupListener {
     suspend fun saveProperties() {
         try {
             writeMutex.withLock {
-                withContext(scheduler.coroutineContext) {
+                // Runs the blocking write on the scheduler's thread pool, but keeps the caller's Job:
+                // stripping the scheduler's SupervisorJob makes sure the caller's cancellation still
+                // applies and the write is not tied to the scheduler's lifecycle.
+                withContext(scheduler.coroutineContext.minusKey(Job)) {
                     writeProperties(configFile, properties)
                 }
             }
@@ -82,7 +87,9 @@ abstract class ConfigFile<T : ChoiceEnum> : StartupListener {
 
         if (file.exists()) {
             try {
-                withContext(scheduler.coroutineContext) {
+                // Runs the blocking read on the scheduler's thread pool, but keeps the caller's Job
+                // so the caller's cancellation still applies (see saveProperties).
+                withContext(scheduler.coroutineContext.minusKey(Job)) {
                     Files.newBufferedReader(file.toPath()).use { bufferedReader ->
                         fileProperties.load(bufferedReader)
                     }
@@ -115,7 +122,9 @@ abstract class ConfigFile<T : ChoiceEnum> : StartupListener {
 
         try {
             writeMutex.withLock {
-                withContext(scheduler.coroutineContext) {
+                // Runs the blocking write on the scheduler's thread pool, but keeps the caller's Job
+                // so the caller's cancellation still applies (see saveProperties).
+                withContext(scheduler.coroutineContext.minusKey(Job)) {
                     writeProperties(file, properties)
                 }
             }
@@ -177,6 +186,12 @@ abstract class ConfigFile<T : ChoiceEnum> : StartupListener {
 
     companion object {
         private val logger: Logger = LoggerFactory.getLogger(ConfigFile::class.java)
-        internal val scheduler = DhScheduler()
+
+        /**
+         * Only the dispatcher of this scheduler is used for the blocking config I/O; its Job is
+         * deliberately stripped with [Job.minusKey]. Var so tests can install a scheduler with a
+         * controlled dispatcher.
+         */
+        internal var scheduler: Scheduler = DhScheduler()
     }
 }
