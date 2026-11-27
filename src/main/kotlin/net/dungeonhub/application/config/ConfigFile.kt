@@ -1,6 +1,7 @@
 package net.dungeonhub.application.config
 
 import dev.kordex.core.commands.application.slash.converters.ChoiceEnum
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -59,7 +60,10 @@ abstract class ConfigFile<T : ChoiceEnum> : StartupListener {
     suspend fun saveProperties() {
         try {
             writeMutex.withLock {
-                withContext(scheduler.coroutineContext) {
+                // Runs the blocking write on the scheduler's thread pool, but keeps the caller's Job:
+                // stripping the scheduler's SupervisorJob makes sure the caller's cancellation still
+                // applies and the write is not tied to the scheduler's lifecycle.
+                withContext(scheduler.coroutineContext.minusKey(Job)) {
                     writeProperties(configFile, properties)
                 }
             }
@@ -82,7 +86,9 @@ abstract class ConfigFile<T : ChoiceEnum> : StartupListener {
 
         if (file.exists()) {
             try {
-                withContext(scheduler.coroutineContext) {
+                // Runs the blocking read on the scheduler's thread pool, but keeps the caller's Job
+                // so the caller's cancellation still applies (see saveProperties).
+                withContext(scheduler.coroutineContext.minusKey(Job)) {
                     Files.newBufferedReader(file.toPath()).use { bufferedReader ->
                         fileProperties.load(bufferedReader)
                     }
@@ -115,7 +121,9 @@ abstract class ConfigFile<T : ChoiceEnum> : StartupListener {
 
         try {
             writeMutex.withLock {
-                withContext(scheduler.coroutineContext) {
+                // Runs the blocking write on the scheduler's thread pool, but keeps the caller's Job
+                // so the caller's cancellation still applies (see saveProperties).
+                withContext(scheduler.coroutineContext.minusKey(Job)) {
                     writeProperties(file, properties)
                 }
             }
