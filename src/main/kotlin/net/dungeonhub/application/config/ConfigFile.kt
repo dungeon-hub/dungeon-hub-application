@@ -1,6 +1,7 @@
 package net.dungeonhub.application.config
 
 import dev.kordex.core.commands.application.slash.converters.ChoiceEnum
+import dev.kordex.core.utils.scheduling.Scheduler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -185,6 +186,12 @@ abstract class ConfigFile<T : ChoiceEnum> : StartupListener {
 
     companion object {
         private val logger: Logger = LoggerFactory.getLogger(ConfigFile::class.java)
-        internal val scheduler = DhScheduler()
+
+        /**
+         * Only the dispatcher of this scheduler is used for the blocking config I/O; its Job is
+         * deliberately stripped with [Job.minusKey]. Var so tests can install a scheduler with a
+         * controlled dispatcher.
+         */
+        internal var scheduler: Scheduler = DhScheduler()
     }
 }
