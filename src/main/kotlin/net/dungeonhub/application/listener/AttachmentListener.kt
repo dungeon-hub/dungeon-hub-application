@@ -13,7 +13,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.dungeonhub.application.loader.LoadExtension
 import net.dungeonhub.application.misc.DhScheduler
-import net.dungeonhub.application.misc.PerceptualHash
+import net.dungeonhub.application.misc.DifferenceHash
+import net.dungeonhub.application.misc.HashAlgorithm
+import net.dungeonhub.application.misc.ImageHash
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.slf4j.LoggerFactory
@@ -28,6 +30,8 @@ class AttachmentListener : Extension() {
     companion object {
         private val logger = LoggerFactory.getLogger(AttachmentListener::class.java)
         private val httpClient = OkHttpClient()
+
+        private val hashAlgorithm: HashAlgorithm = DifferenceHash
     }
 
     override val name = "attachment-listener"
@@ -61,7 +65,7 @@ class AttachmentListener : Extension() {
 
             val image = downloadImage(attachment) ?: continue
 
-            checkAttachment(PerceptualHash.hash(image))
+            checkAttachment(hashAlgorithm.hash(image))
         }
     }
 
@@ -96,6 +100,6 @@ class AttachmentListener : Extension() {
         }
     }
 
-    private suspend fun checkAttachment(hash: Long) {
+    private suspend fun checkAttachment(hash: ImageHash) {
     }
 }
