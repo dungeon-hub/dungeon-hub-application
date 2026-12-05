@@ -19,6 +19,10 @@ class ImageHash private constructor(val words: LongArray) {
         return words.contentHashCode()
     }
 
+    override fun toString(): String {
+        return words.joinToString("") { "%016x".format(it) }
+    }
+
     companion object {
         const val WORD_COUNT = 4
         const val BIT_COUNT = WORD_COUNT * Long.SIZE_BITS

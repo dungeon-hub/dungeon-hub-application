@@ -32,6 +32,37 @@ class AttachmentListener : Extension() {
         private val httpClient = OkHttpClient()
 
         private val hashAlgorithm: HashAlgorithm = DifferenceHash
+
+        suspend fun downloadImage(attachment: Attachment): BufferedImage? {
+            val url = attachment.proxyUrl ?: attachment.url ?: return null
+
+            return withContext(Dispatchers.IO) {
+                try {
+                    val request = Request.Builder()
+                        .url(url)
+                        .build()
+
+                    httpClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            logger.warn("Failed to download attachment {} ({}): {}", attachment.filename, response.code, response.message)
+                            return@use null
+                        }
+
+                        val bytes = response.body?.bytes()
+
+                        if (bytes == null) {
+                            logger.warn("Attachment {} has no content", attachment.filename)
+                            return@use null
+                        }
+
+                        ImageIO.read(ByteArrayInputStream(bytes))
+                    }
+                } catch (exception: Exception) {
+                    logger.warn("Failed to download or decode attachment {}", attachment.filename, exception)
+                    null
+                }
+            }
+        }
     }
 
     override val name = "attachment-listener"
@@ -66,37 +97,6 @@ class AttachmentListener : Extension() {
             val image = downloadImage(attachment) ?: continue
 
             checkAttachment(hashAlgorithm.hash(image))
-        }
-    }
-
-    private suspend fun downloadImage(attachment: Attachment): BufferedImage? {
-        val url = attachment.proxyUrl ?: attachment.url ?: return null
-
-        return withContext(Dispatchers.IO) {
-            try {
-                val request = Request.Builder()
-                    .url(url)
-                    .build()
-
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        logger.warn("Failed to download attachment {} ({}): {}", attachment.filename, response.code, response.message)
-                        return@use null
-                    }
-
-                    val bytes = response.body?.bytes()
-
-                    if (bytes == null) {
-                        logger.warn("Attachment {} has no content", attachment.filename)
-                        return@use null
-                    }
-
-                    ImageIO.read(ByteArrayInputStream(bytes))
-                }
-            } catch (exception: Exception) {
-                logger.warn("Failed to download or decode attachment {}", attachment.filename, exception)
-                null
-            }
         }
     }
 

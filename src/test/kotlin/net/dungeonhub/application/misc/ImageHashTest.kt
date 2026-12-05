@@ -27,6 +27,13 @@ class ImageHashTest {
     }
 
     @Test
+    fun `toString renders as 64 hex characters`() {
+        val hash = ImageHash.of(List(ImageHash.BIT_COUNT) { it % 2 == 0 })
+
+        assertEquals("5555555555555555".repeat(4), hash.toString())
+    }
+
+    @Test
     fun `of rejects wrong bit counts`() {
         assertFailsWith<IllegalArgumentException> { ImageHash.of(List(ImageHash.BIT_COUNT - 1) { false }) }
         assertFailsWith<IllegalArgumentException> { ImageHash.of(List(ImageHash.BIT_COUNT + 1) { false }) }
