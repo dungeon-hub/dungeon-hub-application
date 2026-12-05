@@ -1,6 +1,6 @@
 package net.dungeonhub.application.listener
 
-import dev.kord.common.entity.Snowflake
+import dev.kord.core.behavior.channel.createMessage
 import dev.kord.core.entity.Attachment
 import dev.kord.core.entity.Message
 import dev.kord.core.event.message.MessageCreateEvent
@@ -8,13 +8,11 @@ import dev.kord.gateway.Intent
 import dev.kord.gateway.PrivilegedIntent
 import dev.kordex.core.extensions.Extension
 import dev.kordex.core.extensions.event
-import dev.kordex.core.utils.dm
 import dev.kordex.core.utils.scheduling.Scheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import net.dungeonhub.application.connection.DiscordConnection
 import net.dungeonhub.application.enums.EmbedColor
 import net.dungeonhub.application.loader.LoadExtension
 import net.dungeonhub.application.misc.DctHash
@@ -64,6 +62,8 @@ class AttachmentListener : Extension() {
             return knownBadHashes[algorithm]
                 ?.firstOrNull { hash.similarity(it) >= SCAM_SIMILARITY_THRESHOLD }
         }
+
+        private data class ScamMatch(val filename: String, val algorithmName: String, val matchedHash: ImageHash, val similarity: Double)
 
         private fun displayName(algorithm: HashAlgorithm): String {
             return when (algorithm) {
@@ -133,7 +133,10 @@ class AttachmentListener : Extension() {
     }
 
     private suspend fun hashAttachments(event: MessageCreateEvent) {
-        for (attachment in event.message.attachments) {
+        val message = event.message
+        val matches = mutableListOf<ScamMatch>()
+
+        for (attachment in message.attachments) {
             val contentType = attachment.contentType
 
             if (contentType != null && !contentType.startsWith("image/")) {
@@ -143,46 +146,56 @@ class AttachmentListener : Extension() {
             val image = downloadImage(attachment) ?: continue
 
             for (algorithm in hashAlgorithms) {
-                checkAttachment(event.message, algorithm.hash(image), algorithm)
+                checkAttachment(attachment.filename, algorithm.hash(image), algorithm)?.let { matches.add(it) }
             }
+        }
+
+        if (matches.isNotEmpty()) {
+            reportKnownBadAttachments(message, matches)
         }
     }
 
-    private suspend fun checkAttachment(message: Message, hash: ImageHash, algorithm: HashAlgorithm) {
-        val matched = findKnownBadMatch(hash, algorithm) ?: return
+    private fun checkAttachment(filename: String, hash: ImageHash, algorithm: HashAlgorithm): ScamMatch? {
+        val matched = findKnownBadMatch(hash, algorithm) ?: return null
 
-        reportKnownBadAttachment(message, hash, algorithm, matched)
+        return ScamMatch(filename, displayName(algorithm), matched, hash.similarity(matched))
     }
 
-    private suspend fun reportKnownBadAttachment(message: Message, hash: ImageHash, algorithm: HashAlgorithm, matched: ImageHash) {
-        val reporter = DiscordConnection.bot.kordRef.getUser(Snowflake(SCAM_REPORTER_ID))
+    private suspend fun reportKnownBadAttachments(message: Message, matches: List<ScamMatch>) {
+        val link = messageLink(message)
 
-        if (reporter == null) {
-            logger.warn("Couldn't load scam reporter {} to report a matching attachment.", SCAM_REPORTER_ID)
+        val content = if (matches.size == 1) {
+            "<@$SCAM_REPORTER_ID> possible crypto-scam image detected."
+        } else {
+            "<@$SCAM_REPORTER_ID> ${matches.size} possible crypto-scam images detected."
+        }
+
+        val matchDetails = matches.joinToString("\n") { match ->
+            "**${match.filename}** (${match.algorithmName}): " +
+                    "`${match.matchedHash}` — ${"%.1f".format(match.similarity * 100)}%"
+        }
+
+        try {
+            message.channel.createMessage {
+                this.content = content
+
+                val embed = buildEmbed {
+                    color(EmbedColor.Negative)
+                    title = "Possible crypto-scam attachment${if (matches.size == 1) "" else "s"}"
+
+                    description = "Attachment(s) similar to known crypto-scam images were posted.\n" +
+                            matchDetails + "\n" +
+                            "**Author:** ${message.author?.mention ?: "unknown"}" +
+                            (link?.let { "\n**Message:** $it" } ?: "")
+                }
+
+                embeds = mutableListOf(embed)
+            }
+        } catch (exception: Exception) {
+            logger.warn("Couldn't report possible crypto-scam attachments in channel {}", message.channel.id.value, exception)
             return
         }
 
-        val link = messageLink(message)
-
-        reporter.dm {
-            content = "<@$SCAM_REPORTER_ID> possible crypto-scam image detected."
-
-            val embed = buildEmbed {
-                color(EmbedColor.Negative)
-                title = "Possible crypto-scam image"
-
-                description = "An attachment similar to a known crypto-scam image was posted.\n" +
-                        "**Algorithm:** ${displayName(algorithm)}\n" +
-                        "**Matched hash:** `${matched}`\n" +
-                        "**Similarity:** ${"%.1f".format(hash.similarity(matched) * 100)}%\n" +
-                        "**Author:** ${message.author?.mention ?: "unknown"}" +
-                        (link?.let { "\n**Message:** $it" } ?: "")
-            }
-
-            embeds = mutableListOf(embed)
-        }
-
-        logger.info("Reported a possible crypto-scam attachment in channel {} (similarity to {} hash: {})",
-            message.channel.id.value, displayName(algorithm), hash.similarity(matched))
+        logger.info("Reported {} possible crypto-scam attachment(s) in channel {}", matches.size, message.channel.id.value)
     }
 }
