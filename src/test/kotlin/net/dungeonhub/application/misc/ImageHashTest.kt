@@ -34,6 +34,19 @@ class ImageHashTest {
     }
 
     @Test
+    fun `fromHex round-trips with toString`() {
+        val hash = ImageHash.of(List(ImageHash.BIT_COUNT) { it % 3 == 0 })
+
+        assertEquals(hash, ImageHash.fromHex(hash.toString()))
+    }
+
+    @Test
+    fun `fromHex rejects wrong hex lengths`() {
+        assertFailsWith<IllegalArgumentException> { ImageHash.fromHex("abc") }
+        assertFailsWith<IllegalArgumentException> { ImageHash.fromHex("0".repeat(65)) }
+    }
+
+    @Test
     fun `of rejects wrong bit counts`() {
         assertFailsWith<IllegalArgumentException> { ImageHash.of(List(ImageHash.BIT_COUNT - 1) { false }) }
         assertFailsWith<IllegalArgumentException> { ImageHash.of(List(ImageHash.BIT_COUNT + 1) { false }) }

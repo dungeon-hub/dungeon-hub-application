@@ -27,6 +27,18 @@ class ImageHash private constructor(val words: LongArray) {
         const val WORD_COUNT = 4
         const val BIT_COUNT = WORD_COUNT * Long.SIZE_BITS
 
+        fun fromHex(hex: String): ImageHash {
+            require(hex.length == WORD_COUNT * 16) { "Expected ${WORD_COUNT * 16} hex characters but got ${hex.length}" }
+
+            val words = LongArray(WORD_COUNT)
+
+            for (index in 0 until WORD_COUNT) {
+                words[index] = hex.substring(index * 16, (index + 1) * 16).toULong(16).toLong()
+            }
+
+            return ImageHash(words)
+        }
+
         fun of(bits: List<Boolean>): ImageHash {
             require(bits.size == BIT_COUNT) { "Expected $BIT_COUNT bits but got ${bits.size}" }
 
