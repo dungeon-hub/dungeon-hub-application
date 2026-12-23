@@ -71,6 +71,9 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.10.0")
     implementation("io.ktor:ktor-client-java:3.0.0")
 
+    //Database (skill event persistence, reuses the MongoDB connection of the Hypixel wrapper cache)
+    implementation("org.mongodb:mongodb-driver-sync:5.13.0")
+
     //Logging
     implementation("ch.qos.logback:logback-core:1.5.6")
     implementation("ch.qos.logback:logback-classic:1.5.6")
