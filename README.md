@@ -12,7 +12,7 @@ You can either **[invite our free-to-use instance](https://invite.dungeon-hub.ne
 
 - **Minecraft account verification**: links Discord members to Minecraft accounts through Mojang and Hypixel data, then keeps nicknames and roles synchronized.
 - **Hypixel SkyBlock tools**: provides player lookups, profile statistics, status information, and configurable role requirements based on player data.
-- **Skill events**: creates temporary Hypixel SkyBlock skill competitions (`/event`) in which players compete to gain the most skill XP, with automatic lifecycle handling, snapshot-based XP comparison and leaderboards.
+- **Skill events**: temporary Hypixel SkyBlock skill competitions, managed through the dashboard and joined through Discord buttons, with automatic lifecycle handling, snapshot-based XP comparison and leaderboards.
 - **Carry management**: supports configurable carry types, tiers, difficulties, pricing, activity logging, scores, and leaderboards.
 - **Reputation and community requests**: manages reputation records and community crafting and transfer requests.
 - **Ticket workflows**: creates and manages support tickets with claiming, participant management, lifecycle controls, and transcripts.

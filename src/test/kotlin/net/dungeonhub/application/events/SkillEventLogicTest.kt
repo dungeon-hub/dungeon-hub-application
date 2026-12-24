@@ -1,14 +1,19 @@
 package net.dungeonhub.application.events
 
+import net.dungeonhub.enums.SkillEventResultStatus
 import net.dungeonhub.hypixel.entities.skyblock.CurrentMember
 import net.dungeonhub.hypixel.entities.skyblock.KnownSkill
 import net.dungeonhub.hypixel.entities.skyblock.MemberLeveling
 import net.dungeonhub.hypixel.entities.skyblock.MemberProfileData
+import net.dungeonhub.hypixel.entities.skyblock.Skill
 import net.dungeonhub.hypixel.entities.skyblock.SkyblockProfile
 import net.dungeonhub.hypixel.entities.skyblock.SkyblockProfiles
-import net.dungeonhub.hypixel.entities.skyblock.Skill
 import net.dungeonhub.hypixel.entities.skyblock.misc.MemberPlayerData
 import net.dungeonhub.hypixel.entities.skyblock.misc.ProfileGameMode
+import net.dungeonhub.model.discord_server.DiscordServerModel
+import net.dungeonhub.model.discord_user.DiscordUserModel
+import net.dungeonhub.model.skill_event.SkillEventModel
+import net.dungeonhub.model.skill_event.SkillEventParticipantModel
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -19,121 +24,6 @@ import kotlin.test.assertTrue
 
 class SkillEventLogicTest {
     private val now: Instant = Instant.parse("2025-01-01T12:00:00Z")
-
-    @Test
-    fun testParseDuration() {
-        assertEquals(Duration.ofMinutes(30), SkillEventLogic.parseDuration("30m"))
-        assertEquals(Duration.ofHours(12), SkillEventLogic.parseDuration("12h"))
-        assertEquals(Duration.ofHours(1), SkillEventLogic.parseDuration("1h"))
-        assertEquals(Duration.ofDays(1), SkillEventLogic.parseDuration("1d"))
-        assertEquals(Duration.ofDays(3), SkillEventLogic.parseDuration("3d"))
-        assertEquals(Duration.ofDays(7), SkillEventLogic.parseDuration("7d"))
-        assertEquals(Duration.ofDays(3), SkillEventLogic.parseDuration(" 3d "))
-
-        assertNull(SkillEventLogic.parseDuration(""))
-        assertNull(SkillEventLogic.parseDuration("abc"))
-        assertNull(SkillEventLogic.parseDuration("10"))
-        assertNull(SkillEventLogic.parseDuration("1w"))
-        assertNull(SkillEventLogic.parseDuration("1.5h"))
-    }
-
-    @Test
-    fun testParseStart() {
-        assertEquals(now, SkillEventLogic.parseStart("now", now))
-        assertEquals(now, SkillEventLogic.parseStart("NOW", now))
-        assertEquals(now, SkillEventLogic.parseStart(" now ", now))
-
-        assertEquals(
-            Instant.parse("2025-01-01T18:00:00Z"),
-            SkillEventLogic.parseStart("2025-01-01T18:00:00Z", now)
-        )
-
-        assertEquals(
-            Instant.parse("2025-01-01T17:00:00Z"),
-            SkillEventLogic.parseStart("2025-01-01T18:00:00+01:00", now)
-        )
-
-        assertNull(SkillEventLogic.parseStart("", now))
-        assertNull(SkillEventLogic.parseStart("tomorrow", now))
-        assertNull(SkillEventLogic.parseStart("2025-13-01T18:00:00Z", now))
-    }
-
-    @Test
-    fun testParseSkill() {
-        assertEquals(KnownSkill.Farming, SkillEventLogic.parseSkill("Farming"))
-        assertEquals(KnownSkill.Farming, SkillEventLogic.parseSkill("farming"))
-        assertEquals(KnownSkill.Mining, SkillEventLogic.parseSkill("Mining"))
-        assertEquals(KnownSkill.Combat, SkillEventLogic.parseSkill("Combat"))
-        assertEquals(KnownSkill.Enchanting, SkillEventLogic.parseSkill("Enchanting"))
-        assertEquals(KnownSkill.Fishing, SkillEventLogic.parseSkill("Fishing"))
-        assertEquals(KnownSkill.Foraging, SkillEventLogic.parseSkill("Foraging"))
-
-        // cosmetic and unknown skills are not supported
-        assertNull(SkillEventLogic.parseSkill("Social"))
-        assertNull(SkillEventLogic.parseSkill("Runecrafting"))
-        assertNull(SkillEventLogic.parseSkill("Dungeoneering"))
-        assertNull(SkillEventLogic.parseSkill("Unknown"))
-        assertNull(SkillEventLogic.parseSkill(""))
-    }
-
-    @Test
-    fun testValidateNewEvent() {
-        val start = now.plus(Duration.ofHours(1))
-        val end = start.plus(Duration.ofDays(3))
-
-        assertTrue(
-            SkillEventLogic.validateNewEvent("Farming Competition", KnownSkill.Farming, start, end, now, false)
-                .isEmpty()
-        )
-
-        assertEquals(1, SkillEventLogic.validateNewEvent("", KnownSkill.Farming, start, end, now, false).size)
-        assertEquals(
-            1,
-            SkillEventLogic.validateNewEvent("x".repeat(101), KnownSkill.Farming, start, end, now, false).size
-        )
-        assertEquals(
-            1,
-            SkillEventLogic.validateNewEvent("Farming Competition", KnownSkill.Farming, start, end, now, true).size
-        )
-        assertEquals(
-            1,
-            SkillEventLogic.validateNewEvent("Farming Competition", null, start, end, now, false).size
-        )
-        assertEquals(
-            1,
-            SkillEventLogic.validateNewEvent(
-                "Farming Competition", KnownSkill.Farming, now.minus(Duration.ofSeconds(1)), end, now, false
-            ).size
-        )
-        assertEquals(
-            1,
-            SkillEventLogic.validateNewEvent("Farming Competition", KnownSkill.Farming, start, start, now, false).size
-        )
-        assertEquals(
-            1,
-            SkillEventLogic.validateNewEvent(
-                "Farming Competition", KnownSkill.Farming, start, start.minus(Duration.ofHours(1)), now, false
-            ).size
-        )
-        assertEquals(
-            1,
-            SkillEventLogic.validateNewEvent(
-                "Farming Competition", KnownSkill.Farming, start, start.plus(Duration.ofDays(31)), now, false
-            ).size
-        )
-
-        // a start exactly at the current time is allowed
-        assertTrue(
-            SkillEventLogic.validateNewEvent("Event", KnownSkill.Farming, now, now.plus(Duration.ofHours(1)), now, false)
-                .isEmpty()
-        )
-
-        // multiple errors are collected
-        assertEquals(
-            4,
-            SkillEventLogic.validateNewEvent("", null, now.minus(Duration.ofHours(1)), now, now, true).size
-        )
-    }
 
     @Test
     fun testSnapshotTolerance() {
@@ -270,11 +160,11 @@ class SkillEventLogicTest {
         val result = SkillEventLogic.rankParticipants(participants)
 
         // sorted by gained XP descending, ties broken deterministically by user id
-        assertEquals(listOf(2L, 3L, 1L), result.ranked.map { it.participant.userId })
+        assertEquals(listOf(2L, 3L, 1L), result.ranked.map { it.participant.user.id })
         assertEquals(listOf(1, 2, 3), result.ranked.map { it.rank })
 
         // incomplete, invalid and pending participants are not ranked
-        assertEquals(listOf(4L, 5L, 6L), result.notRanked.map { it.userId }.sorted())
+        assertEquals(listOf(4L, 5L, 6L), result.notRanked.map { it.user.id }.sorted())
     }
 
     @Test
@@ -327,15 +217,35 @@ class SkillEventLogicTest {
         userId: Long,
         gainedXp: Double?,
         status: SkillEventResultStatus
-    ): SkillEventParticipant {
-        return SkillEventParticipant(
-            eventId = UUID.randomUUID(),
-            userId = userId,
+    ): SkillEventParticipantModel {
+        return SkillEventParticipantModel(
+            id = userId,
+            event = SkillEventModel(
+                id = 1,
+                discordServer = DiscordServerModel(1),
+                name = "Test Event",
+                skill = "Farming",
+                status = net.dungeonhub.enums.SkillEventStatus.FINISHED,
+                createdAt = now,
+                startAt = now,
+                endAt = now,
+                createdBy = 1,
+                channelId = 1,
+                discordMessageId = null,
+                discordEventId = null
+            ),
+            user = DiscordUserModel(userId, null, null),
             uuid = UUID.randomUUID(),
             preferredProfileId = null,
             joinedAt = now,
+            startingXp = gainedXp,
+            startingSnapshotAt = null,
+            startingProfileId = null,
+            endingXp = gainedXp,
+            endingSnapshotAt = null,
             gainedXp = gainedXp,
-            resultStatus = status
+            resultStatus = status,
+            resultReason = null
         )
     }
 }
