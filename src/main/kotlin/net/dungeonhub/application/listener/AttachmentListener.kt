@@ -34,6 +34,7 @@ class AttachmentListener : Extension() {
         private val hashAlgorithms = listOf(DifferenceHash, DctHash)
 
         private const val SCAM_SIMILARITY_THRESHOLD = 0.9
+        private const val DEFAULT_MAX_PIXELS = 50_000_000L
 
         //TODO make configurable by server owners at one point
         private val knownBadHashes = mapOf(
@@ -76,9 +77,19 @@ class AttachmentListener : Extension() {
             return "https://discord.com/channels/${guildId.value}/${message.channel.id.value}/${message.id.value}"
         }
 
+        internal fun isPixelBudgetExceeded(width: Int?, height: Int?, maxPixels: Long): Boolean {
+            if (width == null || height == null) return false
+            return width.toLong() * height.toLong() > maxPixels
+        }
+
         suspend fun downloadImage(attachment: Attachment, maxFileSize: Long = 500 * 1024 * 1024): BufferedImage? {
             if (attachment.size > maxFileSize) {
                 logger.warn("Attachment {} exceeds max file size ({} > {} bytes), skipping", attachment.filename, attachment.size, maxFileSize)
+                return null
+            }
+
+            if (isPixelBudgetExceeded(attachment.width, attachment.height, DEFAULT_MAX_PIXELS)) {
+                logger.warn("Attachment {} exceeds max pixel count of {} pixels, skipping", attachment.filename, DEFAULT_MAX_PIXELS)
                 return null
             }
 
