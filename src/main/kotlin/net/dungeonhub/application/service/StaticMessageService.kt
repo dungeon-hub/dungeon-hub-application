@@ -29,6 +29,7 @@ import net.dungeonhub.application.commands.addLeaderboardButtons
 import net.dungeonhub.application.connection.DiscordConnection
 import net.dungeonhub.application.connection.applyJson
 import net.dungeonhub.application.enums.EmbedColor
+import net.dungeonhub.application.events.SkillEventEmbeds
 import net.dungeonhub.application.enums.ServerProperty
 import net.dungeonhub.application.enums.getLeaderboardTitle
 import net.dungeonhub.application.exceptions.CommandExecutionException
@@ -37,9 +38,11 @@ import net.dungeonhub.application.loader.StartPriority
 import net.dungeonhub.application.loader.StartupListener
 import net.dungeonhub.application.misc.DhScheduler
 import net.dungeonhub.application.misc.ScoreLeaderboard
+import net.dungeonhub.application.service.ApplicationService
 import net.dungeonhub.application.service.ApplicationService.embed
 import net.dungeonhub.application.service.ApplicationService.footer
 import net.dungeonhub.connection.*
+import net.dungeonhub.enums.SkillEventStatus
 import net.dungeonhub.enums.ScoreType
 import net.dungeonhub.enums.StaticMessageType
 import net.dungeonhub.hypixel.service.FormattingService
@@ -103,7 +106,21 @@ object StaticMessageService : StartupListener {
         for(staticMessage in staticMessages) {
             if(!staticMessage.active) continue
 
+            // skill event panels of ended events are skipped so they don't cause message traffic
+            if(staticMessage.staticMessageType == StaticMessageType.SkillEventPanel && !hasLiveSkillEvent(staticMessage)) continue
+
             staticMessageUpdates.addLast(staticMessage)
+        }
+    }
+
+    /** Whether a skill event panel has at least one event that is still scheduled or active. */
+    private suspend fun hasLiveSkillEvent(staticMessage: StaticMessageModel): Boolean {
+        val connection = SkillEventConnection[staticMessage.server.id].authenticated()
+
+        return staticMessage.objectIds.any { eventId ->
+            connection.getById(eventId)?.let { event ->
+                event.status == SkillEventStatus.SCHEDULED || event.status == SkillEventStatus.ACTIVE
+            } == true
         }
     }
 
@@ -262,11 +279,56 @@ object StaticMessageService : StartupListener {
                 // TODO maybe add a button "load-prices" --> that then opens a modal that lets you enter a number of carries, for which a price is then generated
                 return { }
             }
+
+            StaticMessageType.SkillEventPanel -> {
+                val connection = SkillEventConnection[staticMessage.server.id].authenticated()
+                val events = staticMessage.objectIds.mapNotNull { connection.getById(it) }
+
+                return {
+                    for (eventWindow in events.windowed(5, 5, true)) {
+                        actionRow {
+                            for (event in eventWindow) {
+                                if (event.status == SkillEventStatus.SCHEDULED) {
+                                    interactionButton(ButtonStyle.Success, "event_join:${event.id}") {
+                                        label = "Join"
+                                    }
+                                    interactionButton(ButtonStyle.Danger, "event_leave:${event.id}") {
+                                        label = "Leave"
+                                    }
+                                }
+
+                                interactionButton(ButtonStyle.Secondary, "event_leaderboard:${event.id}") {
+                                    label = "Leaderboard"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     suspend fun getStaticMessageEmbeds(staticMessage: StaticMessageModel): MutableList<EmbedBuilder> {
         when (staticMessage.staticMessageType) {
+            StaticMessageType.SkillEventPanel -> {
+                val connection = SkillEventConnection[staticMessage.server.id].authenticated()
+                val embeds = staticMessage.objectIds.mapNotNull { eventId ->
+                    connection.getById(eventId)?.let { event ->
+                        val participants = connection.getParticipants(event.id).orEmpty()
+                        SkillEventEmbeds.buildEventPanelEmbed(event, participants)
+                    }
+                }.toMutableList()
+
+                if (embeds.isEmpty()) {
+                    val embed = ApplicationService.embedWithoutTimestamp
+                    embed.color(EmbedColor.Negative)
+                    embed.description = "Couldn't load the skill event of this panel."
+                    embeds.add(embed)
+                }
+
+                return embeds
+            }
+
             StaticMessageType.ScoreLeaderboard -> {
                 val carryTypeConnection = CarryTypeConnection[staticMessage.server.id].authenticated()
                 val carryTypes = mutableListOf<CarryTypeModel>()
