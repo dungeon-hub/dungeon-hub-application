@@ -20,12 +20,21 @@ import kotlin.time.TimeSource
 @LoadExtension
 class TestHashCommand : Extension() {
     override val name = "test-hash-command"
+    private val allowedUsers = listOf(
+        356134481452597250,
+        574048571364605992
+    )
 
     override suspend fun setup() {
         publicSlashCommand(::TestHashArguments) {
             name = Translations.Command.TestHash.name
             description = Translations.Command.TestHash.description
             allowInDms = false
+            check {
+                failIfNot("You aren't allowed to use this command.") {
+                    allowedUsers.contains(event.interaction.user.id.value.toLong())
+                }
+            }
 
             action {
                 respond {
