@@ -58,7 +58,7 @@ class SkillEventLogicTest {
     }
 
     @Test
-    fun testResolveStartProfileId() {
+    fun testResolveProfileId() {
         val owner = UUID.randomUUID()
         val preferred = UUID.randomUUID()
         val selected = UUID.randomUUID()
@@ -73,19 +73,23 @@ class SkillEventLogicTest {
             )
         )
 
-        // the preferred profile wins when it exists
-        assertEquals(preferred, SkillEventLogic.resolveStartProfileId(profiles, preferred))
+        // the selected profile wins when it exists
+        assertEquals(selected, SkillEventLogic.resolveProfileId(profiles, selected, preferred))
+        assertEquals(other, SkillEventLogic.resolveProfileId(profiles, other, preferred))
 
-        // otherwise the selected profile is used
-        assertEquals(selected, SkillEventLogic.resolveStartProfileId(profiles, UUID.randomUUID()))
-        assertEquals(selected, SkillEventLogic.resolveStartProfileId(profiles, null))
+        // otherwise the primary profile of the linked account is used
+        assertEquals(preferred, SkillEventLogic.resolveProfileId(profiles, UUID.randomUUID(), preferred))
+        assertEquals(selected, SkillEventLogic.resolveProfileId(profiles, null, UUID.randomUUID()))
+
+        // without a primary profile the selected profile is used
+        assertEquals(selected, SkillEventLogic.resolveProfileId(profiles, null, null))
 
         // without a selected profile the first one is used
         val noSelection = SkyblockProfiles(owner, listOf(profile(other, selected = false)))
-        assertEquals(other, SkillEventLogic.resolveStartProfileId(noSelection, null))
+        assertEquals(other, SkillEventLogic.resolveProfileId(noSelection, null, null))
 
-        // players without profiles have no starting profile
-        assertNull(SkillEventLogic.resolveStartProfileId(SkyblockProfiles(owner, emptyList()), null))
+        // players without profiles have no profile to choose
+        assertNull(SkillEventLogic.resolveProfileId(SkyblockProfiles(owner, emptyList()), null, null))
     }
 
     @Test
@@ -200,16 +204,14 @@ class SkillEventLogicTest {
                 endAt = now,
                 createdBy = 1,
                 channelId = 1,
-                discordMessageId = null,
                 discordEventId = null
             ),
             user = DiscordUserModel(userId, null, null),
             uuid = UUID.randomUUID(),
-            preferredProfileId = null,
+            selectedProfileId = null,
             joinedAt = now,
             startingXp = gainedXp,
             startingSnapshotAt = null,
-            startingProfileId = null,
             endingXp = gainedXp,
             endingSnapshotAt = null,
             gainedXp = gainedXp,

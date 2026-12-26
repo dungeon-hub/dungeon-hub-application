@@ -14,6 +14,26 @@ import net.dungeonhub.model.ticket.TicketModel
 import net.dungeonhub.mojang.connection.MojangConnection
 
 object AutoCompletionService {
+    val skillEvent: AutoCompleteCallback = { event ->
+        suggest(
+            SkillEventConnection[event.getGuildId()].authenticated()
+                .getAllEvents()
+                ?.filter { skillEvent ->
+                    focusedOption.value.isEmpty()
+                            || skillEvent.name.contains(focusedOption.value, true)
+                            || skillEvent.id.toString() == focusedOption.value
+                }
+                ?.sortedByDescending { it.startAt }
+                ?.map { skillEvent ->
+                    Choice.StringChoice(
+                        name = skillEvent.name,
+                        value = skillEvent.id.toString(),
+                        nameLocalizations = Optional()
+                    )
+                }?.take(25) ?: listOf()
+        )
+    }
+
     val carryType: AutoCompleteCallback = { event ->
         suggest(
             CarryTypeConnection[event.getGuildId()].authenticated()

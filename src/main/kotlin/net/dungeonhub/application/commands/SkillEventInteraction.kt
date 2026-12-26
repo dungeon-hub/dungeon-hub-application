@@ -1,13 +1,16 @@
 package net.dungeonhub.application.commands
 
+import dev.kord.common.entity.ButtonStyle
 import dev.kord.core.behavior.interaction.respondEphemeral
 import dev.kord.core.entity.interaction.ButtonInteraction
 import dev.kord.core.event.interaction.GuildButtonInteractionCreateEvent
-import dev.kord.rest.builder.message.EmbedBuilder
+import dev.kord.core.event.interaction.GuildSelectMenuInteractionCreateEvent
+import dev.kord.rest.builder.component.SelectOptionBuilder
+import dev.kord.rest.builder.message.actionRow
 import dev.kordex.core.extensions.Extension
 import dev.kordex.core.extensions.event
 import net.dungeonhub.application.enums.EmbedColor
-import net.dungeonhub.application.events.SkillEventLogic
+import net.dungeonhub.application.events.SkillEventEmbeds
 import net.dungeonhub.application.events.SkillEventService
 import net.dungeonhub.application.loader.LoadExtension
 import net.dungeonhub.application.service.ApplicationService
@@ -16,18 +19,20 @@ import net.dungeonhub.application.service.color
 import net.dungeonhub.connection.DiscordUserConnection
 import net.dungeonhub.connection.SkillEventConnection
 import net.dungeonhub.enums.SkillEventStatus
+import net.dungeonhub.hypixel.connection.HypixelApiConnection
 import net.dungeonhub.model.skill_event.SkillEventJoinModel
 import net.dungeonhub.model.skill_event.SkillEventModel
 import net.dungeonhub.model.skill_event.SkillEventParticipantModel
-import net.dungeonhub.mojang.connection.MojangConnection
 import org.slf4j.LoggerFactory
-import java.time.Instant
-import java.util.Locale
+import java.util.UUID
 
 /**
- * Handles the buttons of the skill event announcement messages (`/event_join`, `/event_leave`,
- * `/event_leaderboard`). Events are created and managed through the dashboard; users participate
- * through these buttons.
+ * Handles the buttons and select menus of the skill event announcement messages
+ * (`event_join`, `event_leave`, `event_leaderboard`, `event_profile`). Events are created and
+ * managed through the dashboard; users participate through these components.
+ *
+ * Clicking join while already joined opens the management menu of the participant while the
+ * event is still scheduled: pick the SkyBlock profile to compete with or leave the event.
  */
 @LoadExtension
 class SkillEventInteraction : Extension() {
@@ -51,6 +56,38 @@ class SkillEventInteraction : Extension() {
                     "event_leave" -> handleLeave(event.interaction, connection, eventId)
                     "event_leaderboard" -> handleLeaderboard(event.interaction, connection, eventId)
                 }
+            }
+        }
+
+        event<GuildSelectMenuInteractionCreateEvent> {
+            check {
+                failIfNot { event.interaction.componentId.startsWith("event_profile:") }
+            }
+
+            action {
+                val parts = event.interaction.componentId.split(":")
+                val eventId = parts.getOrNull(1)?.toLongOrNull() ?: return@action
+                val userId = event.interaction.user.id.value.toLong()
+                val profileId = event.interaction.values.firstOrNull()
+                    ?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: return@action
+
+                val guildId = event.interaction.guild.id.value.toLong()
+                val connection = SkillEventConnection[guildId].authenticated()
+
+                val participant = connection.selectProfile(eventId, userId, profileId)
+
+                if (participant == null) {
+                    event.interaction.respondEphemeral { addEmbed {
+                        color(EmbedColor.Negative)
+                        description = "Couldn't select the profile. The event may have already started."
+                    } }
+                    return@action
+                }
+
+                event.interaction.respondEphemeral { addEmbed {
+                    color(EmbedColor.Positive)
+                    description = "You will compete with the selected SkyBlock profile in this event."
+                } }
             }
         }
     }
@@ -80,6 +117,21 @@ class SkillEventInteraction : Extension() {
             return
         }
 
+        val participant = connection.getParticipants(eventId)
+            ?.firstOrNull { it.user.id == userId }
+
+        if (participant != null) {
+            if (event.status == SkillEventStatus.SCHEDULED) {
+                showManagementMenu(interaction, event, participant)
+            } else {
+                interaction.respondEphemeral { addEmbed {
+                    color(EmbedColor.Information)
+                    description = "You already joined `${event.name}`. The profile can no longer be changed."
+                } }
+            }
+            return
+        }
+
         if (event.status != SkillEventStatus.SCHEDULED) {
             interaction.respondEphemeral { addEmbed {
                     color(EmbedColor.Negative)
@@ -88,9 +140,9 @@ class SkillEventInteraction : Extension() {
             return
         }
 
-        val participant = connection.joinEvent(eventId, SkillEventJoinModel(userId = userId))
+        val newParticipant = connection.joinEvent(eventId, SkillEventJoinModel(userId = userId))
 
-        if (participant == null) {
+        if (newParticipant == null) {
             interaction.respondEphemeral {
                 addEmbed {
                     color(EmbedColor.Negative)
@@ -104,6 +156,64 @@ class SkillEventInteraction : Extension() {
             addEmbed {
                 color(EmbedColor.Positive)
                 description = "You joined `${event.name}`! Good luck!"
+            }
+        }
+    }
+
+    /**
+     * Shows the management menu of a participant: pick the SkyBlock profile to compete with or
+     * leave the event. Only available while the event is still scheduled; the server rejects
+     * profile changes afterwards as well.
+     */
+    private suspend fun showManagementMenu(interaction: ButtonInteraction, event: SkillEventModel,
+                                           participant: SkillEventParticipantModel) {
+        val profiles = try {
+            HypixelApiConnection().getSkyblockProfiles(participant.uuid).valueOrNull
+        } catch (exception: Exception) {
+            logger.warn("Couldn't load SkyBlock profiles of ${participant.uuid}.", exception)
+            null
+        }
+
+        if (profiles == null || profiles.profiles.isEmpty()) {
+            interaction.respondEphemeral {
+                addEmbed {
+                    color(EmbedColor.Negative)
+                    description = "Couldn't load your SkyBlock profiles. Please try again later."
+                }
+            }
+            return
+        }
+
+        val options = profiles.profiles.take(25).map { profile ->
+            SelectOptionBuilder(
+                profile.cuteName ?: profile.profileId.toString(),
+                profile.profileId.toString()
+            ).apply {
+                default = participant.selectedProfileId == profile.profileId
+                if (profile.selected == true) {
+                    description = "Hypixel selected profile"
+                }
+            }
+        }.toMutableList()
+
+        interaction.respondEphemeral {
+            addEmbed {
+                color(EmbedColor.Information)
+                description = "Manage your participation in `${event.name}`:\n" +
+                        "Pick the SkyBlock profile you want to compete with or leave the event."
+            }
+
+            actionRow {
+                stringSelect("event_profile:${event.id}") {
+                    placeholder = "Select your SkyBlock profile"
+                    this.options = options
+                }
+            }
+
+            actionRow {
+                interactionButton(ButtonStyle.Danger, "event_leave:${event.id}") {
+                    label = "Leave event"
+                }
             }
         }
     }
@@ -169,98 +279,12 @@ class SkillEventInteraction : Extension() {
                 description = "This event was cancelled."
             }
 
-            SkillEventStatus.ACTIVE -> buildProvisionalLeaderboard(event)
-            SkillEventStatus.FINISHED -> buildFinalLeaderboard(connection, event)
+            SkillEventStatus.ACTIVE -> SkillEventEmbeds.buildProvisionalLeaderboard(event)
+            SkillEventStatus.FINISHED -> SkillEventEmbeds.buildFinalLeaderboard(
+                event, connection.getParticipants(event.id).orEmpty()
+            )
         }
 
         interaction.respondEphemeral { embeds = mutableListOf(embed) }
-    }
-
-    private suspend fun buildFinalLeaderboard(connection: SkillEventConnection, event: SkillEventModel): EmbedBuilder {
-        val result = SkillEventLogic.rankParticipants(connection.getParticipants(event.id).orEmpty())
-
-        val embed = ApplicationService.embed
-        embed.title = "Leaderboard | ${event.name}"
-        embed.color(EmbedColor.Default)
-        embed.description = "${event.skill} event • ended ${discordTimestamp(event.endAt)}"
-
-        if (result.ranked.isEmpty()) {
-            embed.description += "\nNo valid results."
-        }
-
-        result.ranked.take(MAX_RANKED_ENTRIES).forEach { entry ->
-            val participant = entry.participant
-
-            embed.field("#${entry.rank}", false) {
-                "${playerLabel(participant)} — +${formatXp(participant.gainedXp!!)} XP " +
-                        "(${formatXp(participant.startingXp!!)} → ${formatXp(participant.endingXp!!)})"
-            }
-        }
-
-        if (result.ranked.size > MAX_RANKED_ENTRIES) {
-            embed.field("More", false) { "and ${result.ranked.size - MAX_RANKED_ENTRIES} more participants." }
-        }
-
-        if (result.notRanked.isNotEmpty()) {
-            embed.field("Not ranked", false) {
-                val entries = result.notRanked.take(10).joinToString("\n") { participant ->
-                    "<@${participant.user.id}> (${participant.resultStatus}" +
-                            "${participant.resultReason?.let { " – $it" } ?: ""})"
-                }
-
-                if (result.notRanked.size > 10) {
-                    "$entries\n... and ${result.notRanked.size - 10} more."
-                } else {
-                    entries
-                }
-            }
-        }
-
-        return embed
-    }
-
-    private suspend fun buildProvisionalLeaderboard(event: SkillEventModel): EmbedBuilder {
-        val entries = SkillEventService.getProvisionalEntries(event)
-
-        val embed = ApplicationService.embed
-        embed.title = "Provisional Leaderboard | ${event.name}"
-        embed.color(EmbedColor.Default)
-        embed.description = "Provisional standings — the final leaderboard is calculated " +
-                "when the event ends ${discordTimestamp(event.endAt)}."
-
-        if (entries.isEmpty()) {
-            embed.description += "\nNo provisional results yet."
-        }
-
-        entries.take(MAX_RANKED_ENTRIES).forEachIndexed { index, (participant, gainedXp) ->
-            embed.field("#${index + 1}", false) {
-                "${playerLabel(participant)} — +${formatXp(gainedXp)} XP"
-            }
-        }
-
-        return embed
-    }
-
-    private fun playerLabel(participant: SkillEventParticipantModel): String {
-        val ign = try {
-            MojangConnection.getNameByUUID(participant.uuid)
-        } catch (exception: Exception) {
-            logger.debug("Couldn't resolve ingame name of ${participant.uuid}.", exception)
-            null
-        }
-
-        return if (ign != null) "$ign (<@${participant.user.id}>)" else "<@${participant.user.id}>"
-    }
-
-    private fun formatXp(xp: Double): String {
-        return String.format(Locale.US, "%,d", xp.toLong())
-    }
-
-    private fun discordTimestamp(instant: Instant): String {
-        return "<t:${instant.epochSecond}:F>"
-    }
-
-    companion object {
-        private const val MAX_RANKED_ENTRIES = 15
     }
 }

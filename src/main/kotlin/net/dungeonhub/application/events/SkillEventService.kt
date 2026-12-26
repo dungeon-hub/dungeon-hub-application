@@ -1,16 +1,11 @@
 package net.dungeonhub.application.events
 
-import dev.kord.common.entity.ButtonStyle
 import dev.kord.common.entity.GuildScheduledEventPrivacyLevel
 import dev.kord.common.entity.GuildScheduledEventEntityMetadata
 import dev.kord.common.entity.ScheduledEntityType
 import dev.kord.common.entity.Snowflake
 import dev.kord.common.entity.optional.Optional
 import dev.kord.core.behavior.createScheduledEvent
-import dev.kord.core.behavior.channel.createMessage
-import dev.kord.core.entity.channel.GuildMessageChannel
-import dev.kord.rest.builder.message.EmbedBuilder
-import dev.kord.rest.builder.message.actionRow
 import dev.kordex.core.utils.scheduling.Scheduler
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
@@ -28,8 +23,11 @@ import net.dungeonhub.cache.Cache
 import net.dungeonhub.cache.memory.CacheElement
 import net.dungeonhub.cache.retrieveElementNear
 import net.dungeonhub.connection.SkillEventConnection
+import net.dungeonhub.connection.StaticMessageConnection
+import net.dungeonhub.enums.StaticMessageType
 import net.dungeonhub.enums.SkillEventResultReason
 import net.dungeonhub.enums.SkillEventResultStatus
+import net.dungeonhub.application.service.StaticMessageService
 import net.dungeonhub.enums.SkillEventStatus
 import net.dungeonhub.hypixel.entities.skyblock.KnownSkill
 import net.dungeonhub.hypixel.entities.skyblock.SkyblockProfiles
@@ -39,11 +37,13 @@ import net.dungeonhub.model.skill_event.SkillEventModel
 import net.dungeonhub.model.skill_event.SkillEventParticipantModel
 import net.dungeonhub.model.skill_event.SkillEventParticipantUpdateModel
 import net.dungeonhub.model.skill_event.SkillEventUpdateModel
+import net.dungeonhub.model.static_message.StaticMessageCreationModel
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaInstant
 import kotlin.time.toKotlinInstant
@@ -119,6 +119,46 @@ object SkillEventService : StartupListener {
         scheduler.schedule(30.seconds, startNow = true, name = "Skill-Events-Schedule", repeat = true) {
             processDueEvents()
         }
+
+        // keep the static panels of active events up to date and deactivate cancelled ones
+        scheduler.schedule(5.minutes, startNow = false, name = "Skill-Events-Panel-Schedule", repeat = true) {
+            updateEventPanels()
+        }
+    }
+
+    /**
+     * Refreshes the static panels of active events with provisional standings and deactivates
+     * the panels of cancelled events. Scheduled and finished events are deliberately skipped so
+     * that ended events never cause additional message updates.
+     */
+    private suspend fun updateEventPanels() {
+        for (serverId in getServerIds()) {
+            try {
+                val connection = SkillEventConnection[serverId].authenticated()
+                val staticConnection = StaticMessageConnection[serverId].authenticated()
+                val panels = staticConnection.findStaticMessages(StaticMessageType.SkillEventPanel) ?: continue
+
+                for (panel in panels) {
+                    if (!panel.active) continue
+
+                    for (eventId in panel.objectIds) {
+                        when (connection.getById(eventId)?.status) {
+                            SkillEventStatus.ACTIVE -> StaticMessageService.updateStaticMessage(panel)
+
+                            SkillEventStatus.CANCELLED -> {
+                                val updateModel = panel.getUpdateModel()
+                                updateModel.active = false
+                                staticConnection.updateStaticMessage(panel.id, updateModel)
+                            }
+
+                            else -> Unit
+                        }
+                    }
+                }
+            } catch (exception: Exception) {
+                logger.error("Couldn't update the skill event panels of server $serverId.", exception)
+            }
+        }
     }
 
     /** Processes all events of all servers whose lifecycle needs to advance at the current time. */
@@ -140,8 +180,12 @@ object SkillEventService : StartupListener {
         val scheduled = connection.getAllEvents(SkillEventStatus.SCHEDULED) ?: return
         val active = connection.getAllEvents(SkillEventStatus.ACTIVE) ?: return
 
-        // announce new events in their Discord channel
-        scheduled.filter { it.discordMessageId == null }.forEach { event ->
+        // announce new events in their Discord channel through a static event panel
+        val panels = StaticMessageConnection[serverId].authenticated()
+            .findStaticMessages(StaticMessageType.SkillEventPanel) ?: emptyList()
+        val panelEventIds = panels.flatMap { it.objectIds }.toSet()
+
+        scheduled.filter { it.id !in panelEventIds }.forEach { event ->
             announceEvent(serverId, event)
         }
 
@@ -174,46 +218,27 @@ object SkillEventService : StartupListener {
     }
 
     /**
-     * Posts the announcement message with the join/leave/leaderboard buttons into the event's
-     * channel and creates a native Discord server event for it.
+     * Announces a skill event by creating its static event panel in the event's channel and a
+     * native Discord server event for it. The static message service sends and updates the
+     * actual Discord message with the join/leave/leaderboard buttons, so users can manage or
+     * disable the message through the static message features.
      */
     private suspend fun announceEvent(serverId: Long, event: SkillEventModel) {
-        val channel = DiscordConnection.bot.kordRef.getChannelOf<GuildMessageChannel>(
-            Snowflake(event.channelId)
+        val discordEventId = createNativeDiscordEvent(serverId, event)
+
+        val staticMessage = StaticMessageConnection[serverId].authenticated().createStaticMessage(
+            StaticMessageCreationModel(
+                event.channelId, null, StaticMessageType.SkillEventPanel, listOf(event.id), null
+            )
         )
 
-        if (channel == null) {
-            logger.warn("Couldn't announce skill event ${event.id} (${event.name}): channel ${event.channelId} not found.")
+        if (staticMessage == null) {
+            logger.warn("Couldn't create the static event panel of skill event ${event.id} (${event.name}).")
             return
         }
 
-        val discordEventId = createNativeDiscordEvent(serverId, event)
-
-        val message = channel.createMessage {
-            embeds = mutableListOf(
-                EmbedBuilder().apply {
-                    title = event.name
-                    description = "Hypixel SkyBlock **${event.skill}** competition!\n" +
-                            "Join before the event starts ${discordTimestamp(event.startAt)}!"
-                }
-            )
-
-            actionRow {
-                interactionButton(ButtonStyle.Success, "event_join:${event.id}") {
-                    label = "Join"
-                }
-                interactionButton(ButtonStyle.Danger, "event_leave:${event.id}") {
-                    label = "Leave"
-                }
-                interactionButton(ButtonStyle.Secondary, "event_leaderboard:${event.id}") {
-                    label = "Leaderboard"
-                }
-            }
-        }
-
         SkillEventConnection[serverId].authenticated().updateEvent(
-            event.id,
-            SkillEventUpdateModel(discordMessageId = message.id.value.toLong(), discordEventId = discordEventId)
+            event.id, SkillEventUpdateModel(discordEventId = discordEventId)
         )
 
         logger.info("Announced skill event ${event.id} (${event.name}) in channel ${event.channelId}.")
@@ -252,6 +277,9 @@ object SkillEventService : StartupListener {
 
         if (connection.updateEvent(event.id, SkillEventUpdateModel(status = SkillEventStatus.ACTIVE)) != null) {
             logger.info("Skill event ${event.id} (${event.name}) is now active.")
+            StaticMessageService.updateStaticMessages(
+                event.discordServer.id, StaticMessageType.SkillEventPanel, listOf(event.id)
+            )
         }
     }
 
@@ -292,6 +320,12 @@ object SkillEventService : StartupListener {
                     )
                 )
             }
+
+            // Render the final standings while the event is still active; scheduled panel
+            // updates skip finished events afterwards.
+            StaticMessageService.updateStaticMessages(
+                event.discordServer.id, StaticMessageType.SkillEventPanel, listOf(event.id)
+            )
 
             if (connection.updateEvent(event.id, SkillEventUpdateModel(status = SkillEventStatus.FINISHED)) != null) {
                 logger.info("Skill event ${event.id} (${event.name}) is now finished.")
@@ -340,7 +374,22 @@ object SkillEventService : StartupListener {
             return
         }
 
-        val profileId = SkillEventLogic.resolveStartProfileId(snapshot.value, participant.preferredProfileId)
+        // Auto-select the profile when the participant didn't pick one before the event started.
+        val profileId = participant.selectedProfileId ?: run {
+            val resolved = SkillEventLogic.resolveProfileId(
+                snapshot.value, null, participant.user.primarySkyblockProfile
+            )
+
+            if (resolved != null) {
+                connection.updateParticipant(
+                    event.id, participant.user.id,
+                    SkillEventParticipantUpdateModel(selectedProfileId = resolved)
+                )
+            }
+
+            resolved
+        }
+
         val xp = profileId?.let {
             SkillEventLogic.extractSkillXp(snapshot.value, it, uuid, skill)
         }
@@ -358,8 +407,7 @@ object SkillEventService : StartupListener {
             event.id, participant.user.id,
             SkillEventParticipantUpdateModel(
                 startingXp = xp,
-                startingSnapshotAt = snapshot.timeAdded,
-                startingProfileId = profileId
+                startingSnapshotAt = snapshot.timeAdded
             )
         )
     }
@@ -388,9 +436,9 @@ object SkillEventService : StartupListener {
         if (participant.resultStatus != SkillEventResultStatus.PENDING || !shouldAttemptCapture(event.id, participant, now)) return
 
         val startingXp = participant.startingXp
-        val startingProfileId = participant.startingProfileId
+        val selectedProfileId = participant.selectedProfileId
 
-        if (startingXp == null || startingProfileId == null) {
+        if (startingXp == null || selectedProfileId == null) {
             connection.updateParticipant(
                 event.id, participant.user.id,
                 SkillEventParticipantUpdateModel(
@@ -419,7 +467,7 @@ object SkillEventService : StartupListener {
             return
         }
 
-        val endingXp = SkillEventLogic.extractSkillXp(snapshot.value, startingProfileId, uuid, skill) ?: run {
+        val endingXp = SkillEventLogic.extractSkillXp(snapshot.value, selectedProfileId, uuid, skill) ?: run {
             recordCaptureAttempt(event.id, participant, now)
             return
         }
@@ -513,7 +561,7 @@ object SkillEventService : StartupListener {
             .getParticipants(event.id) ?: return emptyList()
 
         return participants
-            .filter { it.startingXp != null && it.startingProfileId != null }
+            .filter { it.startingXp != null && it.selectedProfileId != null }
             .mapNotNull { participant ->
                 val snapshot = cache.retrieveElement(participant.uuid) ?: return@mapNotNull null
                 val skill = event.skill.toSkill() ?: return@mapNotNull null
@@ -521,7 +569,7 @@ object SkillEventService : StartupListener {
                 if (snapshot.timeAdded.isBefore(event.startAt)) return@mapNotNull null
 
                 val xp = SkillEventLogic.extractSkillXp(
-                    snapshot.value, participant.startingProfileId!!, participant.uuid, skill
+                    snapshot.value, participant.selectedProfileId!!, participant.uuid, skill
                 ) ?: return@mapNotNull null
 
                 when (val result = SkillEventLogic.calculateXpGain(participant.startingXp, xp)) {
@@ -537,10 +585,6 @@ object SkillEventService : StartupListener {
 
     private suspend fun getServerIds(): List<Long> {
         return DiscordConnection.bot.kordRef.guilds.map { it.id.value.toLong() }.toList()
-    }
-
-    private fun discordTimestamp(instant: Instant): String {
-        return "<t:${instant.epochSecond}:F>"
     }
 
     private fun String.toSkill(): KnownSkill? {

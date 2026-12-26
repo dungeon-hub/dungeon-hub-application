@@ -17,16 +17,22 @@ import dev.kordex.core.extensions.publicSlashCommand
 import dev.kordex.core.pagination.pages.Page
 import dev.kordex.core.utils.getLocale
 import net.dungeonhub.application.connection.copy
+import net.dungeonhub.application.enums.EmbedColor
 import net.dungeonhub.application.enums.HelpTopic
 import net.dungeonhub.application.enums.getLeaderboardTitle
 import net.dungeonhub.application.enums.readableName
+import net.dungeonhub.application.events.SkillEventEmbeds
 import net.dungeonhub.application.loader.LoadExtension
+import net.dungeonhub.application.service.ApplicationService
 import net.dungeonhub.application.service.AutoCompletionService
+import net.dungeonhub.application.service.color
 import net.dungeonhub.application.service.LeaderboardService
 import net.dungeonhub.application.service.StaticMessageService
 import net.dungeonhub.connection.CarryTypeConnection
 import net.dungeonhub.connection.DiscordServerConnection
 import net.dungeonhub.connection.ScoreConnection
+import net.dungeonhub.connection.SkillEventConnection
+import net.dungeonhub.enums.SkillEventStatus
 import net.dungeonhub.enums.ScoreType
 import net.dungeonhub.i18n.Translations.Command.Leaderboard
 import net.dungeonhub.i18n.Translations.CommonArguments
@@ -137,6 +143,48 @@ class LeaderboardCommand : Extension() {
                     }.send()
                 }
             }
+
+            publicSubCommand(::SkillEventLeaderboardArguments) {
+                name = Leaderboard.SkillEvent.name
+                description = Leaderboard.SkillEvent.description
+
+                action {
+                    val connection = SkillEventConnection[guild?.id?.value!!.toLong()].authenticated()
+
+                    val event = arguments.eventId?.toLongOrNull()?.let { connection.getById(it) }
+                        ?: connection.getAllEvents(SkillEventStatus.ACTIVE)?.firstOrNull()
+                        ?: connection.getAllEvents(SkillEventStatus.FINISHED)?.maxByOrNull { it.endAt }
+
+                    if (event == null) {
+                        respond {
+                            embeds = mutableListOf(ApplicationService.embed.apply {
+                                color(EmbedColor.Information)
+                                description = "There are no skill events to show."
+                            })
+                        }
+                        return@action
+                    }
+
+                    val embed = when (event.status) {
+                        SkillEventStatus.ACTIVE -> SkillEventEmbeds.buildProvisionalLeaderboard(event)
+                        SkillEventStatus.FINISHED -> SkillEventEmbeds.buildFinalLeaderboard(
+                            event, connection.getParticipants(event.id).orEmpty()
+                        )
+
+                        SkillEventStatus.SCHEDULED -> ApplicationService.embed.apply {
+                            color(EmbedColor.Information)
+                            description = "This event hasn't started yet."
+                        }
+
+                        SkillEventStatus.CANCELLED -> ApplicationService.embed.apply {
+                            color(EmbedColor.Information)
+                            description = "This event was cancelled."
+                        }
+                    }
+
+                    respond { embeds = mutableListOf(embed) }
+                }
+            }
         }
 
         event<GuildButtonInteractionCreateEvent> {
@@ -176,6 +224,14 @@ class LeaderboardCommand : Extension() {
                     )
                 }
             }
+        }
+    }
+
+    class SkillEventLeaderboardArguments : Arguments() {
+        val eventId by optionalString {
+            name = Leaderboard.SkillEvent.Arguments.Event.name
+            description = Leaderboard.SkillEvent.Arguments.Event.description
+            autoCompleteCallback = AutoCompletionService.skillEvent
         }
     }
 

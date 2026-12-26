@@ -43,18 +43,24 @@ object SkillEventLogic {
     }
 
     /**
-     * Picks the profile whose skill XP is used as the starting point of an event.
+     * Picks the profile whose skill XP is used for an event.
      *
-     * Prefers the participant's preferred (primary) profile when it exists in the snapshot,
-     * then the selected profile, then the first available profile.
+     * Prefers the participant's [selectedProfileId] when it exists in the snapshot, then the
+     * primary profile of the linked Discord account, then the selected profile, then the first
+     * available profile. The bot persists the result as the participant's selected profile when
+     * the event starts, so the choice stays frozen afterwards.
      *
      * @return the id of the chosen profile, or `null` when the player has no profiles at all.
      */
-    fun resolveStartProfileId(profiles: SkyblockProfiles, preferredProfileId: UUID?): UUID? {
+    fun resolveProfileId(profiles: SkyblockProfiles, selectedProfileId: UUID?, primaryProfileId: UUID?): UUID? {
         if (profiles.profiles.isEmpty()) return null
 
-        preferredProfileId?.let { preferred ->
-            profiles.profiles.firstOrNull { it.profileId == preferred }?.let { return it.profileId }
+        selectedProfileId?.let { selected ->
+            profiles.profiles.firstOrNull { it.profileId == selected }?.let { return it.profileId }
+        }
+
+        primaryProfileId?.let { primary ->
+            profiles.profiles.firstOrNull { it.profileId == primary }?.let { return it.profileId }
         }
 
         return profiles.profiles.firstOrNull { it.selected == true }?.profileId
