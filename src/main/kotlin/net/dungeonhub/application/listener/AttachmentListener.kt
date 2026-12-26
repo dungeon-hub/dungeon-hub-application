@@ -76,7 +76,12 @@ class AttachmentListener : Extension() {
             return "https://discord.com/channels/${guildId.value}/${message.channel.id.value}/${message.id.value}"
         }
 
-        suspend fun downloadImage(attachment: Attachment): BufferedImage? {
+        suspend fun downloadImage(attachment: Attachment, maxFileSize: Long = 500 * 1024 * 1024): BufferedImage? {
+            if (attachment.size > maxFileSize) {
+                logger.warn("Attachment {} exceeds max file size ({} > {} bytes), skipping", attachment.filename, attachment.size, maxFileSize)
+                return null
+            }
+
             val url = attachment.proxyUrl ?: attachment.url ?: return null
 
             return withContext(Dispatchers.IO) {

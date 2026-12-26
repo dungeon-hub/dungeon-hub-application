@@ -14,14 +14,13 @@ import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.minutes
 
 @OnStart
 object ServerService : StartupListener {
     private val logger: Logger = LoggerFactory.getLogger(ServerService::class.java)
-    private val serverData: MutableSet<ServerData> = HashSet()
-        @Synchronized
-        get
+    private val serverData: ConcurrentHashMap<Long, ServerData> = ConcurrentHashMap()
 
     private lateinit var scheduler: Scheduler
 
@@ -36,11 +35,15 @@ object ServerService : StartupListener {
     }
 
     private suspend fun loadServers() {
-        serverData.clear()
+        val guildIds = mutableSetOf<Long>()
 
         DiscordConnection.bot.kordRef.guilds.collect {
-            loadServerData(it.id.value.toLong())
+            val id = it.id.value.toLong()
+            guildIds.add(id)
+            loadServerData(id)
         }
+
+        serverData.keys.removeIf { it !in guildIds }
     }
 
     private suspend fun resetScheduler() {
@@ -50,16 +53,18 @@ object ServerService : StartupListener {
         }
     }
 
-    fun loadServerData(id: Long) {
-        serverData.add(ServerData(id))
+    suspend fun loadServerData(id: Long) {
+        val replacement = ServerData(id)
+        replacement.reload()
+        serverData[id] = replacement
     }
 
     fun unloadServerData(id: Long) {
-        serverData.removeIf { it.id == id }
+        serverData.remove(id)
     }
 
     fun getServerData(id: Long): ServerData? {
-        return serverData.firstOrNull { it.id == id }
+        return serverData[id]
     }
 
     fun getActualServerProperty(id: Long, serverProperty: ServerProperty): String? {

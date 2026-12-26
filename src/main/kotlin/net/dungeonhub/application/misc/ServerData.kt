@@ -1,6 +1,5 @@
 package net.dungeonhub.application.misc
 
-import kotlinx.coroutines.launch
 import net.dungeonhub.application.config.ConfigFile
 import net.dungeonhub.application.enums.ServerProperty
 import net.dungeonhub.application.service.ApplicationService
@@ -17,10 +16,8 @@ import java.io.File
  * @see ServerProperty
  */
 class ServerData(val id: Long) : ConfigFile<ServerProperty>() {
-    init {
-        scheduler.launch {
-            reloadConfig()
-        }
+    suspend fun reload() {
+        reloadConfig()
     }
 
     override val possibleProperties: Set<ServerProperty>
