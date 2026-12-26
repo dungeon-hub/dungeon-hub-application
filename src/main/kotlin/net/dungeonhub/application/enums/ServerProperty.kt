@@ -22,10 +22,12 @@ enum class ServerProperty(
     val relatedProperties: Array<ServerProperty> = arrayOf()
 ) : ChoiceEnum {
     BAN_MESSAGE("ban_message"),
+    SCAM_REPORTER("scam_reporter_ids"),
     UNBAN_FORM("unban_form"),
 
     SCORE_ENABLED("score_enabled", ServerPropertyType.BOOLEAN, false),
     COMPACT_LEADERBOARD("compact_leaderboard", ServerPropertyType.BOOLEAN),
+    SCAN_MEDIA("scan_media", ServerPropertyType.BOOLEAN),
     TOTAL_SCORE_EVENT("total_score_event", ServerPropertyType.BOOLEAN),
 
     MODERATION_LOGS_CHANNEL("id_moderation_logs_channel", ServerPropertyType.CHANNEL),
@@ -57,6 +59,7 @@ enum class ServerProperty(
     STAFF_GROUP_ROLE("server_staff_group_role", ServerPropertyType.ROLE),
     ADMINISTRATION_GROUP_ROLE("server_administration_group_role", ServerPropertyType.ROLE),
     MANAGEMENT_GROUP_ROLE("server_management_group_role", ServerPropertyType.ROLE),
+
     VC_CREATE_CATEGORY("vc_create_category", ServerPropertyType.CATEGORY);
 
     constructor(
