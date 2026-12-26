@@ -14,7 +14,6 @@ import net.dungeonhub.model.discord_server.DiscordServerModel
 import net.dungeonhub.model.discord_user.DiscordUserModel
 import net.dungeonhub.model.skill_event.SkillEventModel
 import net.dungeonhub.model.skill_event.SkillEventParticipantModel
-import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.Test
@@ -24,36 +23,6 @@ import kotlin.test.assertTrue
 
 class SkillEventLogicTest {
     private val now: Instant = Instant.parse("2025-01-01T12:00:00Z")
-
-    @Test
-    fun testSnapshotTolerance() {
-        val boundary = Instant.parse("2025-01-01T12:00:00Z")
-        val tolerance = Duration.ofMinutes(30)
-
-        assertTrue(SkillEventLogic.isWithinSnapshotTolerance(boundary, boundary, tolerance))
-        assertTrue(
-            SkillEventLogic.isWithinSnapshotTolerance(boundary.minus(tolerance), boundary, tolerance)
-        )
-        assertTrue(
-            SkillEventLogic.isWithinSnapshotTolerance(boundary.plus(tolerance), boundary, tolerance)
-        )
-        assertTrue(
-            SkillEventLogic.isWithinSnapshotTolerance(boundary.minus(Duration.ofMinutes(29)), boundary, tolerance)
-        )
-        assertTrue(
-            SkillEventLogic.isWithinSnapshotTolerance(boundary.plus(Duration.ofMinutes(29)), boundary, tolerance)
-        )
-
-        assertTrue(
-            !SkillEventLogic.isWithinSnapshotTolerance(boundary.minus(Duration.ofMinutes(31)), boundary, tolerance)
-        )
-        assertTrue(
-            !SkillEventLogic.isWithinSnapshotTolerance(boundary.plus(Duration.ofMinutes(31)), boundary, tolerance)
-        )
-        assertTrue(
-            !SkillEventLogic.isWithinSnapshotTolerance(boundary.minus(Duration.ofDays(1)), boundary, tolerance)
-        )
-    }
 
     @Test
     fun testCalculateXpGain() {

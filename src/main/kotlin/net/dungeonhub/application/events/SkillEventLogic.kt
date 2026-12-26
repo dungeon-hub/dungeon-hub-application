@@ -4,31 +4,15 @@ import net.dungeonhub.enums.SkillEventResultStatus
 import net.dungeonhub.hypixel.entities.skyblock.KnownSkill
 import net.dungeonhub.hypixel.entities.skyblock.SkyblockProfiles
 import net.dungeonhub.model.skill_event.SkillEventParticipantModel
-import java.time.Duration
-import java.time.Instant
 import java.util.UUID
 
 /**
- * Pure business logic of the skill event system: snapshot tolerance checks, XP gain calculation
- * and leaderboard ranking.
+ * Pure business logic of the skill event system: XP gain calculation and leaderboard ranking.
  *
  * All functions are deterministic and free of side effects so they can be unit tested
  * with controlled timestamps.
  */
 object SkillEventLogic {
-    /**
-     * Checks whether a profile snapshot is close enough to an event boundary (start or end)
-     * to be used for XP comparison.
-     *
-     * The snapshot must lie within `[boundary - tolerance, boundary + tolerance]`. Snapshots
-     * outside of this window are rejected because using them would either include XP gained
-     * before the event (starting snapshot too old) or miss a significant part of the event.
-     */
-    fun isWithinSnapshotTolerance(snapshotTime: Instant, boundary: Instant, tolerance: Duration): Boolean {
-        return !snapshotTime.isBefore(boundary.minus(tolerance))
-                && !snapshotTime.isAfter(boundary.plus(tolerance))
-    }
-
     /** The result of an XP gain calculation. */
     sealed interface XpGainResult {
         /** The XP gain is valid and the participant can be ranked. */

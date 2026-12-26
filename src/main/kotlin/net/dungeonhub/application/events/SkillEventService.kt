@@ -24,8 +24,9 @@ import net.dungeonhub.application.loader.OnStart
 import net.dungeonhub.application.loader.StartPriority
 import net.dungeonhub.application.loader.StartupListener
 import net.dungeonhub.application.misc.DhScheduler
-import net.dungeonhub.cache.HistoricalCache
+import net.dungeonhub.cache.Cache
 import net.dungeonhub.cache.memory.CacheElement
+import net.dungeonhub.cache.retrieveElementNear
 import net.dungeonhub.connection.SkillEventConnection
 import net.dungeonhub.enums.SkillEventResultReason
 import net.dungeonhub.enums.SkillEventResultStatus
@@ -489,23 +490,15 @@ object SkillEventService : StartupListener {
     /**
      * Selects the profile snapshot closest to [boundary] within [snapshotTolerance].
      *
-     * When the active cache retains history (database or disk cache), the latest snapshot within
-     * `[boundary - tolerance, boundary + tolerance]` is queried through the wrapper's
-     * [HistoricalCache]. With a purely in-memory cache only the latest cached snapshot is
-     * considered. Snapshots outside of the tolerance window are always rejected.
+     * Delegates to the wrapper's [Cache.retrieveElementNear]: when the active cache retains
+     * history (database or disk cache), the latest snapshot within
+     * `[boundary - tolerance, boundary + tolerance]` is queried, otherwise only the latest cached
+     * snapshot is considered. Snapshots outside of the tolerance window are always rejected.
      */
     private fun selectSnapshot(uuid: UUID, boundary: Instant): CacheElement<SkyblockProfiles>? {
         val cache = CacheApiClientProvider.client.skyblockProfilesCache
-        val tolerance = snapshotTolerance
 
-        @Suppress("UNCHECKED_CAST")
-        val element = (cache as? HistoricalCache<SkyblockProfiles, UUID>)?.retrieveElementAt(
-            uuid,
-            before = boundary.plus(tolerance),
-            after = boundary.minus(tolerance)
-        ) ?: cache.retrieveElement(uuid)
-
-        return element?.takeIf { SkillEventLogic.isWithinSnapshotTolerance(it.timeAdded, boundary, tolerance) }
+        return cache.retrieveElementNear(uuid, boundary, snapshotTolerance)
     }
 
     /**
