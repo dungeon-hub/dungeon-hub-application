@@ -31,9 +31,8 @@ class AttachmentListener : Extension() {
         private val logger = LoggerFactory.getLogger(AttachmentListener::class.java)
         private val httpClient = OkHttpClient()
 
-        private val hashAlgorithms = listOf<HashAlgorithm>(DifferenceHash, DctHash)
+        private val hashAlgorithms = listOf(DifferenceHash, DctHash)
 
-        private const val SCAM_REPORTER_ID = 356134481452597250L
         private const val SCAM_SIMILARITY_THRESHOLD = 0.9
 
         //TODO make configurable by server owners at one point
@@ -164,10 +163,14 @@ class AttachmentListener : Extension() {
     private suspend fun reportKnownBadAttachments(message: Message, matches: List<ScamMatch>) {
         val link = messageLink(message)
 
+        val reporterString = message.getGuildOrNull()?.id?.let { ServerProperty.SCAM_REPORTER.getValue(it) }?.takeIf {
+            it.isNotBlank()
+        } ?: message.getGuildOrNull()?.owner?.mention ?: ""
+
         val content = if (matches.size == 1) {
-            "<@$SCAM_REPORTER_ID> possible crypto-scam image detected."
+            "$reporterString possible crypto-scam image detected."
         } else {
-            "<@$SCAM_REPORTER_ID> ${matches.size} possible crypto-scam images detected."
+            "$reporterString ${matches.size} possible crypto-scam images detected."
         }
 
         val matchDetails = matches.joinToString("\n") { match ->
