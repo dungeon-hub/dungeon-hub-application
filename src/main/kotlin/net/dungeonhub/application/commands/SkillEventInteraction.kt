@@ -28,11 +28,13 @@ import java.util.UUID
 
 /**
  * Handles the buttons and select menus of the skill event announcement messages
- * (`event_join`, `event_leave`, `event_leaderboard`, `event_profile`). Events are created and
- * managed through the dashboard; users participate through these components.
+ * (`event_join`, `event_leave`, `event_leaderboard`, `event_join_profile`, `event_profile`).
+ * Events are created and managed through the dashboard; users participate through these
+ * components.
  *
- * Clicking join while already joined opens the management menu of the participant while the
- * event is still scheduled: pick the SkyBlock profile to compete with or leave the event.
+ * Clicking join opens a profile picker: joining requires selecting the SkyBlock profile to
+ * compete with. Clicking join while already joined opens the management menu of the participant
+ * while the event is still scheduled: change the profile or leave the event.
  */
 @LoadExtension
 class SkillEventInteraction : Extension() {
@@ -61,18 +63,42 @@ class SkillEventInteraction : Extension() {
 
         event<GuildSelectMenuInteractionCreateEvent> {
             check {
-                failIfNot { event.interaction.componentId.startsWith("event_profile:") }
+                failIfNot {
+                    event.interaction.componentId.startsWith("event_join_profile:") ||
+                            event.interaction.componentId.startsWith("event_profile:")
+                }
             }
 
             action {
                 val parts = event.interaction.componentId.split(":")
                 val eventId = parts.getOrNull(1)?.toLongOrNull() ?: return@action
+                val joining = parts[0] == "event_join_profile"
                 val userId = event.interaction.user.id.value.toLong()
                 val profileId = event.interaction.values.firstOrNull()
                     ?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: return@action
 
                 val guildId = event.interaction.guild.id.value.toLong()
                 val connection = SkillEventConnection[guildId].authenticated()
+
+                if (joining) {
+                    val participant = connection.joinEvent(
+                        eventId, SkillEventJoinModel(userId = userId, profileId = profileId)
+                    )
+
+                    if (participant == null) {
+                        event.interaction.respondEphemeral { addEmbed {
+                            color(EmbedColor.Negative)
+                            description = "Couldn't join the event. The event may have already started."
+                        } }
+                        return@action
+                    }
+
+                    event.interaction.respondEphemeral { addEmbed {
+                        color(EmbedColor.Positive)
+                        description = "You joined `${participant.event.name}` with the selected SkyBlock profile! Good luck!"
+                    } }
+                    return@action
+                }
 
                 val participant = connection.selectProfile(eventId, userId, profileId)
 
@@ -122,7 +148,7 @@ class SkillEventInteraction : Extension() {
 
         if (participant != null) {
             if (event.status == SkillEventStatus.SCHEDULED) {
-                showManagementMenu(interaction, event, participant)
+                showProfilePicker(interaction, event, participant, joining = false)
             } else {
                 interaction.respondEphemeral { addEmbed {
                     color(EmbedColor.Information)
@@ -140,37 +166,26 @@ class SkillEventInteraction : Extension() {
             return
         }
 
-        val newParticipant = connection.joinEvent(eventId, SkillEventJoinModel(userId = userId))
-
-        if (newParticipant == null) {
-            interaction.respondEphemeral {
-                addEmbed {
-                    color(EmbedColor.Negative)
-                    description = "Couldn't join the event. You may have already joined it."
-                }
-            }
-            return
-        }
-
-        interaction.respondEphemeral {
-            addEmbed {
-                color(EmbedColor.Positive)
-                description = "You joined `${event.name}`! Good luck!"
-            }
-        }
+        // joining requires picking a profile up front
+        showProfilePicker(interaction, event, null, joining = true)
     }
 
     /**
-     * Shows the management menu of a participant: pick the SkyBlock profile to compete with or
-     * leave the event. Only available while the event is still scheduled; the server rejects
-     * profile changes afterwards as well.
+     * Shows the profile picker of an event. When [joining] is true, picking a profile joins the
+     * event with it; otherwise it changes the profile of an existing participant. The management
+     * menu ([joining] = false) additionally offers leaving the event. Only available while the
+     * event is still scheduled; the server rejects joins and profile changes afterwards as well.
      */
-    private suspend fun showManagementMenu(interaction: ButtonInteraction, event: SkillEventModel,
-                                           participant: SkillEventParticipantModel) {
+    private suspend fun showProfilePicker(interaction: ButtonInteraction, event: SkillEventModel,
+                                          participant: SkillEventParticipantModel?, joining: Boolean) {
+        val userId = interaction.user.id.value.toLong()
+        val uuid = participant?.uuid
+            ?: DiscordUserConnection.authenticated().getLinkedById(userId)?.minecraftId ?: return
+
         val profiles = try {
-            HypixelApiConnection().getSkyblockProfiles(participant.uuid).valueOrNull
+            HypixelApiConnection().getSkyblockProfiles(uuid).valueOrNull
         } catch (exception: Exception) {
-            logger.warn("Couldn't load SkyBlock profiles of ${participant.uuid}.", exception)
+            logger.warn("Couldn't load SkyBlock profiles of $uuid.", exception)
             null
         }
 
@@ -189,7 +204,7 @@ class SkillEventInteraction : Extension() {
                 profile.cuteName ?: profile.profileId.toString(),
                 profile.profileId.toString()
             ).apply {
-                default = participant.selectedProfileId == profile.profileId
+                default = participant?.selectedProfileId == profile.profileId
                 if (profile.selected == true) {
                     description = "Hypixel selected profile"
                 }
@@ -199,20 +214,26 @@ class SkillEventInteraction : Extension() {
         interaction.respondEphemeral {
             addEmbed {
                 color(EmbedColor.Information)
-                description = "Manage your participation in `${event.name}`:\n" +
-                        "Pick the SkyBlock profile you want to compete with or leave the event."
+                description = if (joining) {
+                    "Pick the SkyBlock profile you want to compete with in `${event.name}`:"
+                } else {
+                    "Manage your participation in `${event.name}`:\n" +
+                            "Pick the SkyBlock profile you want to compete with or leave the event."
+                }
             }
 
             actionRow {
-                stringSelect("event_profile:${event.id}") {
+                stringSelect(if (joining) "event_join_profile:${event.id}" else "event_profile:${event.id}") {
                     placeholder = "Select your SkyBlock profile"
                     this.options = options
                 }
             }
 
-            actionRow {
-                interactionButton(ButtonStyle.Danger, "event_leave:${event.id}") {
-                    label = "Leave event"
+            if (!joining) {
+                actionRow {
+                    interactionButton(ButtonStyle.Danger, "event_leave:${event.id}") {
+                        label = "Leave event"
+                    }
                 }
             }
         }
