@@ -228,7 +228,7 @@ class ConfigFileTest {
     }
 
     @Test
-    fun `malformed unicode escape fails reload`() = runBlocking {
+    fun `malformed unicode escape fails reload`() = runBlocking<Unit> {
         file.writeText("test.token=\\u12")
         val config = TestConfigFile(file)
 
