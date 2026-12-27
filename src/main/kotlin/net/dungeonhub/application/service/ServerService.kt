@@ -1,6 +1,7 @@
 package net.dungeonhub.application.service
 
 import dev.kordex.core.utils.scheduling.Scheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import net.dungeonhub.application.connection.DiscordConnection
 import net.dungeonhub.application.enums.ServerProperty
@@ -40,7 +41,13 @@ object ServerService : StartupListener {
         DiscordConnection.bot.kordRef.guilds.collect {
             val id = it.id.value.toLong()
             guildIds.add(id)
-            loadServerData(id)
+            try {
+                loadServerData(id)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                logger.error("Failed to load configuration for server {}", id, exception)
+            }
         }
 
         serverData.keys.removeIf { it !in guildIds }

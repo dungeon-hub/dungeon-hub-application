@@ -4,31 +4,19 @@ import dev.kordex.core.commands.application.slash.converters.ChoiceEnum
 import dev.kordex.core.i18n.toKey
 import dev.kordex.core.utils.scheduling.Scheduler
 import dev.kordex.i18n.Key
-import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CompletableJob
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import java.io.File
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Path
-import java.util.*
-import kotlin.io.path.createTempDirectory
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlinx.coroutines.*
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.TestMethodOrder
+import java.io.File
+import java.io.IOException
+import java.lang.Runnable
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.*
+import kotlin.coroutines.CoroutineContext
+import kotlin.io.path.createTempDirectory
+import kotlin.test.*
 
 /**
  * The scheduler-cancel test mutates the state of the scheduler shared by all [ConfigFile]s,
@@ -237,6 +225,16 @@ class ConfigFileTest {
         assertEquals("secret-token", properties.getProperty(TestProperty.TOKEN.readableName.key))
         assertEquals("", properties.getProperty(TestProperty.URL.readableName.key))
         assertEquals("", properties.getProperty(TestProperty.NEW_PROPERTY.readableName.key))
+    }
+
+    @Test
+    fun `malformed unicode escape fails reload`() = runBlocking {
+        file.writeText("test.token=\\u12")
+        val config = TestConfigFile(file)
+
+        assertFailsWith<IllegalArgumentException> {
+            config.reload()
+        }
     }
 
     @Test
