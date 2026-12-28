@@ -29,6 +29,7 @@ import dev.kordex.core.utils.dm
 import dev.kordex.data.api.DataCollection
 import io.ktor.client.*
 import io.ktor.client.engine.java.*
+import io.ktor.client.plugins.*
 import io.ktor.client.plugins.websocket.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -100,6 +101,15 @@ object DiscordConnection : StartupListener {
                 httpClient = HttpClient(Java) {
                     engine {
                         protocolVersion = java.net.http.HttpClient.Version.HTTP_2
+                    }
+
+                    install(HttpRequestRetry) {
+                        maxRetries = 3
+                        retryOnServerErrors(maxRetries = 3)
+                        exponentialDelay()
+                        retryIf { _, response ->
+                            response.status.value == 503
+                        }
                     }
 
                     install(WebSockets)
@@ -350,7 +360,7 @@ fun EmbedBuilder.applyJson(key: String, value: JsonElement) {
             MoshiService.moshi.adapter(Instant::class.java).fromJson(value.asString)!!.toKotlinInstant()
 
         "thumbnail" -> setThumbnail(value)
-        "image" -> image = if(value.isJsonNull) null else value.asString
+        "image" -> image = if (value.isJsonNull) null else value.asString
     }
 }
 
