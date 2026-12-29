@@ -105,7 +105,6 @@ object DiscordConnection : StartupListener {
 
                     install(HttpRequestRetry) {
                         maxRetries = 3
-                        retryOnServerErrors(maxRetries = 3)
                         exponentialDelay()
                         retryIf { _, response ->
                             response.status.value == 503
