@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import net.dungeonhub.application.enums.EmbedColor
 import net.dungeonhub.application.enums.ServerProperty
-import net.dungeonhub.application.exceptions.CommandExecutionException
+import net.dungeonhub.application.exceptions.CommandExecutionWarning
 import net.dungeonhub.application.exceptions.InvalidOptionException
 import net.dungeonhub.application.loader.LoadExtension
 import net.dungeonhub.application.misc.DhScheduler
@@ -148,7 +148,11 @@ class PurgeCommand : Extension() {
                         response.edit {
                             val description =
                                 (if (queue.any { queueModel -> queueModel.carryType.id == carryType.id }) {
-                                    "There are still unapproved logs waiting in the queue.\nPlease make sure to clear them before starting a purge.\n\n"
+                                    "There are still unapproved logs waiting in ${
+                                        guild?.id?.value?.toLong()?.let {
+                                            ServerProperty.LOG_APPROVING_CHANNEL.getValue(it)
+                                        }?.let { "<#$it>" } ?: "the queue"
+                                    }.\nPlease make sure to clear them before starting a purge.\n\n"
                                 } else "") +
                                         if (purgedList.length >= 4000) {
                                             (("The list of carriers purged would be too long.\n"
@@ -199,7 +203,11 @@ class PurgeCommand : Extension() {
                             val embed = ApplicationService.embed
                             embed.color(EmbedColor.Negative)
                             embed.description =
-                                "There are still unapproved logs waiting in the queue. Please make sure to clear them before starting a purge."
+                                "There are still unapproved logs waiting in ${
+                                    guild?.id?.value?.toLong()?.let { 
+                                        ServerProperty.LOG_APPROVING_CHANNEL.getValue(it) 
+                                    }?.let { "<#$it>" } ?: "the queue"
+                                }. Please make sure to clear them before starting a purge."
                             embeds = mutableListOf(embed)
                         }
                         return@action
@@ -328,7 +336,7 @@ class PurgeCommand : Extension() {
                         val userProgress = PurgingService.getUserProgress(guild!!.id.value.toLong())
 
                         if (progress <= 0) {
-                            throw CommandExecutionException("There is no active purge.")
+                            throw CommandExecutionWarning("There is no active purge.")
                         }
 
                         val embed = ApplicationService.embed
