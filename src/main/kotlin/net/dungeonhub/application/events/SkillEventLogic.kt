@@ -1,6 +1,7 @@
 package net.dungeonhub.application.events
 
 import net.dungeonhub.enums.SkillEventResultStatus
+import net.dungeonhub.enums.SkillEventType
 import net.dungeonhub.hypixel.entities.skyblock.KnownSkill
 import net.dungeonhub.hypixel.entities.skyblock.SkyblockProfiles
 import net.dungeonhub.model.skill_event.SkillEventParticipantModel
@@ -119,4 +120,12 @@ object SkillEventLogic {
 
         return LeaderboardResult(ranked, notRanked)
     }
+}
+
+/**
+ * Links a [SkillEventType] to the matching skill of the hypixel-wrapper. Event types are named
+ * after their wrapper skill with a `Skill` suffix, so `CombatSkill` maps to [KnownSkill.Combat].
+ */
+fun SkillEventType.toKnownSkill(): KnownSkill {
+    return KnownSkill.valueOf(name.removeSuffix("Skill"))
 }

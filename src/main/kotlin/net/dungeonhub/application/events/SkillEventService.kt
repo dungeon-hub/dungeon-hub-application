@@ -29,7 +29,6 @@ import net.dungeonhub.enums.SkillEventResultReason
 import net.dungeonhub.enums.SkillEventResultStatus
 import net.dungeonhub.application.service.StaticMessageService
 import net.dungeonhub.enums.SkillEventStatus
-import net.dungeonhub.hypixel.entities.skyblock.KnownSkill
 import net.dungeonhub.hypixel.entities.skyblock.SkyblockProfiles
 import net.dungeonhub.hypixel.provider.CacheApiClientProvider
 import net.dungeonhub.hypixel.connection.HypixelApiConnection
@@ -259,7 +258,7 @@ object SkillEventService : StartupListener {
                 scheduledStartTime = event.startAt.toKotlinInstant(),
                 entityType = ScheduledEntityType.External
             ) {
-                description = "Hypixel SkyBlock ${event.skill} competition!\n" +
+                description = "Hypixel SkyBlock ${event.skill.toKnownSkill().name} competition!\n" +
                         "Join with the button in the event announcement channel!"
                 scheduledEndTime = event.endAt.toKotlinInstant()
                 entityMetadata = GuildScheduledEventEntityMetadata(location = Optional("Hypixel SkyBlock"))
@@ -366,13 +365,7 @@ object SkillEventService : StartupListener {
             return
         }
 
-        val skill = event.skill.toSkill()
-
-        if (skill == null) {
-            logger.error("Skill event ${event.id} (${event.name}) has the unknown skill '${event.skill}'.")
-            recordCaptureAttempt(event.id, participant, now)
-            return
-        }
+        val skill = event.skill.toKnownSkill()
 
         // Auto-select the profile when the participant didn't pick one before the event started.
         val profileId = participant.selectedProfileId ?: run {
@@ -459,13 +452,7 @@ object SkillEventService : StartupListener {
             return
         }
 
-        val skill = event.skill.toSkill()
-
-        if (skill == null) {
-            logger.error("Skill event ${event.id} (${event.name}) has the unknown skill '${event.skill}'.")
-            recordCaptureAttempt(event.id, participant, now)
-            return
-        }
+        val skill = event.skill.toKnownSkill()
 
         val endingXp = SkillEventLogic.extractSkillXp(snapshot.value, selectedProfileId, uuid, skill) ?: run {
             recordCaptureAttempt(event.id, participant, now)
@@ -564,7 +551,7 @@ object SkillEventService : StartupListener {
             .filter { it.startingXp != null && it.selectedProfileId != null }
             .mapNotNull { participant ->
                 val snapshot = cache.retrieveElement(participant.uuid) ?: return@mapNotNull null
-                val skill = event.skill.toSkill() ?: return@mapNotNull null
+                val skill = event.skill.toKnownSkill()
 
                 if (snapshot.timeAdded.isBefore(event.startAt)) return@mapNotNull null
 
@@ -585,9 +572,5 @@ object SkillEventService : StartupListener {
 
     private suspend fun getServerIds(): List<Long> {
         return DiscordConnection.bot.kordRef.guilds.map { it.id.value.toLong() }.toList()
-    }
-
-    private fun String.toSkill(): KnownSkill? {
-        return KnownSkill.entries.firstOrNull { it.name.equals(this, ignoreCase = true) && !it.cosmetic }
     }
 }

@@ -197,7 +197,7 @@ class SkillEventLogicTest {
                 id = 1,
                 discordServer = DiscordServerModel(1),
                 name = "Test Event",
-                skill = "Farming",
+                skill = net.dungeonhub.enums.SkillEventType.FarmingSkill,
                 status = net.dungeonhub.enums.SkillEventStatus.FINISHED,
                 createdAt = now,
                 startAt = now,

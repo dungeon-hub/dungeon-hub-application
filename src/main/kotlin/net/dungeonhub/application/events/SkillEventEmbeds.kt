@@ -9,6 +9,7 @@ import net.dungeonhub.model.skill_event.SkillEventModel
 import net.dungeonhub.model.skill_event.SkillEventParticipantModel
 import net.dungeonhub.enums.SkillEventStatus
 import org.slf4j.LoggerFactory
+import java.time.Duration
 import java.time.Instant
 import java.util.Locale
 
@@ -29,6 +30,18 @@ object SkillEventEmbeds {
         return String.format(Locale.US, "%,d", xp.toLong())
     }
 
+    fun formatDuration(duration: Duration): String {
+        val totalMinutes = duration.toMinutes()
+        val hours = totalMinutes / 60
+        val minutes = totalMinutes % 60
+
+        return when {
+            hours > 0 && minutes > 0 -> "${hours}h ${minutes}m"
+            hours > 0 -> "${hours}h"
+            else -> "${totalMinutes}m"
+        }
+    }
+
     fun playerLabel(participant: SkillEventParticipantModel): String {
         val ign = try {
             MojangConnection.getNameByUUID(participant.uuid)
@@ -40,14 +53,16 @@ object SkillEventEmbeds {
         return if (ign != null) "$ign (<@${participant.user.id}>)" else "<@${participant.user.id}>"
     }
 
-    /** The final leaderboard of a finished event. */
+    /** The final leaderboard of a finished event, including its start time and duration. */
     fun buildFinalLeaderboard(event: SkillEventModel, participants: List<SkillEventParticipantModel>): EmbedBuilder {
         val result = SkillEventLogic.rankParticipants(participants)
 
         val embed = ApplicationService.embed
         embed.title = "Leaderboard | ${event.name}"
         embed.color(EmbedColor.Default)
-        embed.description = "${event.skill} event • ended ${discordTimestamp(event.endAt)}"
+        embed.description = "${event.skill.toKnownSkill().name} event • started ${discordTimestamp(event.startAt)} " +
+                "• ended ${discordTimestamp(event.endAt)} • duration " +
+                formatDuration(Duration.between(event.startAt, event.endAt))
 
         if (result.ranked.isEmpty()) {
             embed.description += "\nNo valid results."
@@ -118,14 +133,14 @@ object SkillEventEmbeds {
         when (event.status) {
             SkillEventStatus.SCHEDULED -> {
                 embed.color(EmbedColor.Information)
-                embed.description = "Hypixel SkyBlock **${event.skill}** competition!\n" +
+                embed.description = "Hypixel SkyBlock **${event.skill.toKnownSkill().name}** competition!\n" +
                         "Join before the event starts ${discordTimestamp(event.startAt)}!\n" +
                         "It ends ${discordTimestamp(event.endAt)}."
             }
 
             SkillEventStatus.ACTIVE -> {
                 embed.color(EmbedColor.Positive)
-                embed.description = "Hypixel SkyBlock **${event.skill}** competition is running!\n" +
+                embed.description = "Hypixel SkyBlock **${event.skill.toKnownSkill().name}** competition is running!\n" +
                         "It ends ${discordTimestamp(event.endAt)}.\n" +
                         "Standings are provisional until the event ends."
 
@@ -139,7 +154,7 @@ object SkillEventEmbeds {
 
             SkillEventStatus.FINISHED -> {
                 embed.color(EmbedColor.Default)
-                embed.description = "Hypixel SkyBlock **${event.skill}** competition has ended ${discordTimestamp(event.endAt)}."
+                embed.description = "Hypixel SkyBlock **${event.skill.toKnownSkill().name}** competition has ended ${discordTimestamp(event.endAt)}."
 
                 val result = SkillEventLogic.rankParticipants(participants)
                 addStandings(embed, result.ranked.take(10).map { it.participant to it.participant.gainedXp!! })
@@ -151,7 +166,7 @@ object SkillEventEmbeds {
 
             SkillEventStatus.CANCELLED -> {
                 embed.color(EmbedColor.Negative)
-                embed.description = "This ${event.skill} event was cancelled."
+                embed.description = "This ${event.skill.toKnownSkill().name} event was cancelled."
             }
         }
 
