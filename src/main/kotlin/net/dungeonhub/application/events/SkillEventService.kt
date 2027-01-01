@@ -141,17 +141,18 @@ object SkillEventService : StartupListener {
                 for (panel in panels) {
                     if (!panel.active) continue
 
-                    for (eventId in panel.objectIds) {
-                        when (connection.getById(eventId)?.status) {
-                            SkillEventStatus.Active -> StaticMessageService.updateStaticMessage(panel)
+                    // a shared panel stays active while any referenced event is still live
+                    val statuses = panel.objectIds.mapNotNull { connection.getById(it)?.status }
 
-                            SkillEventStatus.Cancelled -> {
-                                val updateModel = panel.getUpdateModel()
-                                updateModel.active = false
-                                staticConnection.updateStaticMessage(panel.id, updateModel)
-                            }
+                    when {
+                        SkillEventStatus.Active in statuses -> StaticMessageService.updateStaticMessage(panel)
 
-                            else -> Unit
+                        SkillEventStatus.Cancelled in statuses && statuses.none {
+                            it == SkillEventStatus.Active || it == SkillEventStatus.Scheduled
+                        } -> {
+                            val updateModel = panel.getUpdateModel()
+                            updateModel.active = false
+                            staticConnection.updateStaticMessage(panel.id, updateModel)
                         }
                     }
                 }
@@ -273,6 +274,10 @@ object SkillEventService : StartupListener {
             return
         }
 
+        // queue the new panel so its Discord message is sent within seconds instead of waiting
+        // for the next global static message refresh
+        StaticMessageService.updateStaticMessage(staticMessage)
+
         logger.info("Announced skill event ${event.id} (${event.name}) in channel ${event.channelId}.")
     }
 
@@ -353,14 +358,14 @@ object SkillEventService : StartupListener {
                 )
             }
 
-            // Render the final standings while the event is still active; scheduled panel
-            // updates skip finished events afterwards.
-            StaticMessageService.updateStaticMessages(
-                event.discordServer.id, StaticMessageType.SkillEventPanel, listOf(event.id)
-            )
-
             if (connection.updateEvent(event.id, SkillEventUpdateModel(status = SkillEventStatus.Finished)) != null) {
                 logger.info("Skill event ${event.id} (${event.name}) is now finished.")
+
+                // queue the panel update only after the finished write so the render shows the
+                // final standings; later refreshes skip finished events
+                StaticMessageService.updateStaticMessages(
+                    event.discordServer.id, StaticMessageType.SkillEventPanel, listOf(event.id)
+                )
             }
         }
     }
@@ -404,13 +409,6 @@ object SkillEventService : StartupListener {
                 snapshot.value, null, participant.user.primarySkyblockProfile
             )
 
-            if (resolved != null) {
-                connection.updateParticipant(
-                    event.id, participant.user.id,
-                    SkillEventParticipantUpdateModel(selectedProfileId = resolved)
-                )
-            }
-
             resolved
         }
 
@@ -427,13 +425,24 @@ object SkillEventService : StartupListener {
             return
         }
 
-        connection.updateParticipant(
-            event.id, participant.user.id,
-            SkillEventParticipantUpdateModel(
-                startingXp = xp,
-                startingSnapshotAt = snapshot.timeAdded
-            )
+        // persist a resolved fallback profile in the same write as the starting XP so a partial
+        // write cannot leave starting XP without a selected profile behind
+        val updateModel = SkillEventParticipantUpdateModel(
+            startingXp = xp,
+            startingSnapshotAt = snapshot.timeAdded
         )
+
+        if (participant.selectedProfileId == null) {
+            updateModel.selectedProfileId = profileId
+        }
+
+        if (connection.updateParticipant(event.id, participant.user.id, updateModel) == null) {
+            logger.warn(
+                "Couldn't save the starting XP of participant {} in event {}.",
+                participant.user.id, event.id
+            )
+            recordCaptureAttempt(event.id, participant, now)
+        }
     }
 
     private suspend fun captureEndingXp(

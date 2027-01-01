@@ -285,20 +285,24 @@ object StaticMessageService : StartupListener {
                 val events = staticMessage.objectIds.mapNotNull { connection.getById(it) }
 
                 return {
-                    for (eventWindow in events.windowed(5, 5, true)) {
-                        actionRow {
-                            for (event in eventWindow) {
-                                if (event.status == SkillEventStatus.Scheduled) {
-                                    interactionButton(ButtonStyle.Success, "event_join:${event.id}") {
-                                        label = "Join"
-                                    }
-                                    interactionButton(ButtonStyle.Danger, "event_leave:${event.id}") {
-                                        label = "Leave"
-                                    }
-                                }
+                    // Discord allows at most five buttons per action row, so the buttons of all
+                    // events are flattened and split into rows of five
+                    val buttons = events.flatMap { event ->
+                        buildList {
+                            if (event.status == SkillEventStatus.Scheduled) {
+                                add(Triple("event_join:${event.id}", ButtonStyle.Success, "Join"))
+                                add(Triple("event_leave:${event.id}", ButtonStyle.Danger, "Leave"))
+                            }
 
-                                interactionButton(ButtonStyle.Secondary, "event_leaderboard:${event.id}") {
-                                    label = "Leaderboard"
+                            add(Triple("event_leaderboard:${event.id}", ButtonStyle.Secondary, "Leaderboard"))
+                        }
+                    }
+
+                    for (buttonWindow in buttons.windowed(5, 5, true)) {
+                        actionRow {
+                            for ((id, style, label) in buttonWindow) {
+                                interactionButton(style, id) {
+                                    this.label = label
                                 }
                             }
                         }
@@ -312,9 +316,18 @@ object StaticMessageService : StartupListener {
         when (staticMessage.staticMessageType) {
             StaticMessageType.SkillEventPanel -> {
                 val connection = SkillEventConnection[staticMessage.server.id].authenticated()
-                val embeds = staticMessage.objectIds.mapNotNull { eventId ->
+                // Discord accepts at most ten embeds per message
+                val embeds = staticMessage.objectIds.take(10).mapNotNull { eventId ->
                     connection.getById(eventId)?.let { event ->
-                        val participants = connection.getParticipants(event.id).orEmpty()
+                        val participants = connection.getParticipants(event.id)
+
+                        if (participants == null) {
+                            val embed = ApplicationService.embedWithoutTimestamp
+                            embed.color(EmbedColor.Negative)
+                            embed.description = "Couldn't load the participants of `${event.name}`."
+                            return@let embed
+                        }
+
                         SkillEventEmbeds.buildEventPanelEmbed(event, participants)
                     }
                 }.toMutableList()
