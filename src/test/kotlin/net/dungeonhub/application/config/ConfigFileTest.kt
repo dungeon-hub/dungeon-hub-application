@@ -2,23 +2,27 @@ package net.dungeonhub.application.config
 
 import dev.kordex.core.commands.application.slash.converters.ChoiceEnum
 import dev.kordex.core.i18n.toKey
+import dev.kordex.core.utils.scheduling.Scheduler
 import dev.kordex.i18n.Key
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
+import org.junit.jupiter.api.MethodOrderer
+import org.junit.jupiter.api.Order
+import org.junit.jupiter.api.TestMethodOrder
 import java.io.File
 import java.io.IOException
+import java.lang.Runnable
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.*
+import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.createTempDirectory
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.*
 
+/**
+ * The scheduler-cancel test mutates the state of the scheduler shared by all [ConfigFile]s,
+ * so it must run last and not influence the other tests.
+ */
+@TestMethodOrder(MethodOrderer.OrderAnnotation::class)
 class ConfigFileTest {
     private enum class TestProperty(override val readableName: Key) : ChoiceEnum {
         TOKEN("test.token".toKey()),
@@ -49,6 +53,51 @@ class ConfigFileTest {
         }
 
         suspend fun reload() = reloadConfig()
+    }
+
+    /**
+     * Simulates a slow write: the write blocks until [releaseWrite] completes, so the test can
+     * cancel the caller while the write is still running.
+     */
+    private class CancellableTestConfigFile(
+        override val configFile: File,
+        override val possibleProperties: Set<TestProperty> = TestProperty.entries.toSet()
+    ) : ConfigFile<TestProperty>() {
+        val writeStarted = CompletableDeferred<Unit>()
+        val releaseWrite = CompletableDeferred<Unit>()
+
+        override fun writeFully(path: Path, content: ByteArray) {
+            super.writeFully(path, content)
+            writeStarted.complete(Unit)
+            runBlocking { releaseWrite.await() }
+        }
+    }
+
+    /**
+     * Queues dispatched blocks without running them, so the test can cancel the caller after the
+     * write was dispatched to the scheduler but before it was executed, and then run the queued
+     * block itself.
+     */
+    private class QueuingDispatcher : CoroutineDispatcher() {
+        private val queue = ArrayDeque<Runnable>()
+        val dispatched = CompletableDeferred<Unit>()
+
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean = true
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            queue.addLast(block)
+            dispatched.complete(Unit)
+        }
+
+        fun runQueued() {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().run()
+            }
+        }
+    }
+
+    private class ControlledScheduler(private val dispatcher: CoroutineDispatcher) : Scheduler() {
+        override val coroutineContext = dispatcher + SupervisorJob()
     }
 
     private lateinit var directory: Path
@@ -179,6 +228,16 @@ class ConfigFileTest {
     }
 
     @Test
+    fun `malformed unicode escape fails reload`() = runBlocking<Unit> {
+        file.writeText("test.token=\\u12")
+        val config = TestConfigFile(file)
+
+        assertFailsWith<IllegalArgumentException> {
+            config.reload()
+        }
+    }
+
+    @Test
     fun `missing config file is created`() = runBlocking {
         val nestedFile = directory.resolve("nested").resolve("config.properties").toFile()
 
@@ -236,5 +295,116 @@ class ConfigFileTest {
         assertEquals("secret-token", readConfig().getProperty(TestProperty.TOKEN.readableName.key))
         assertNoTemporaryFilesLeft()
         assertFalse(File(file.path + ".tmp").exists())
+    }
+
+    @Test
+    fun `saving is cancelled when the caller is cancelled`() = runBlocking {
+        val config = CancellableTestConfigFile(file)
+
+        val callerJob = Job()
+        val outcome = CompletableDeferred<Throwable?>()
+
+        launch(callerJob) {
+            try {
+                config.saveProperties()
+                outcome.complete(null)
+            } catch (e: CancellationException) {
+                outcome.complete(e)
+            }
+        }
+
+        config.writeStarted.await()
+        callerJob.cancel()
+        config.releaseWrite.complete(Unit)
+
+        // The blocking write itself cannot be interrupted, but the cancellation must still
+        // surface to the caller instead of the save completing normally.
+        val thrown = outcome.await()
+        assertTrue(
+            thrown is CancellationException,
+            "Saving must be cancelled with the caller, but it completed normally: $thrown"
+        )
+    }
+
+    @Test
+    fun `saving is skipped when the caller is cancelled before the write starts`() = runBlocking {
+        val config = TestConfigFile(file)
+
+        val callerJob = Job()
+        val outcome = CompletableDeferred<Throwable?>()
+
+        launch(callerJob) {
+            // Cancel while the save is still queued: the write must never be started at all.
+            callerJob.cancel()
+            try {
+                config.saveProperties()
+                outcome.complete(null)
+            } catch (e: CancellationException) {
+                outcome.complete(e)
+            }
+        }
+
+        val thrown = outcome.await()
+        assertTrue(
+            thrown is CancellationException,
+            "Saving must be cancelled with the caller, but it completed normally: $thrown"
+        )
+        assertEquals(0, config.writes, "A cancelled caller must not cause a write")
+        assertFalse(file.exists(), "A cancelled caller must not write the config file")
+    }
+
+    @Test
+    fun `saving is skipped when the caller is cancelled while the write is queued`() = runBlocking {
+        val dispatcher = QueuingDispatcher()
+        val originalScheduler = ConfigFile.scheduler
+        ConfigFile.scheduler = ControlledScheduler(dispatcher)
+
+        try {
+            val config = TestConfigFile(file)
+
+            val callerJob = Job()
+            val outcome = CompletableDeferred<Throwable?>()
+
+            launch(callerJob) {
+                try {
+                    config.saveProperties()
+                    outcome.complete(null)
+                } catch (e: CancellationException) {
+                    outcome.complete(e)
+                }
+            }
+
+            // Wait until the write was dispatched to the scheduler, then cancel the caller while
+            // the write is still queued, and only afterwards let the queued write run.
+            dispatcher.dispatched.await()
+            callerJob.cancel()
+            dispatcher.runQueued()
+
+            val thrown = outcome.await()
+            assertTrue(
+                thrown is CancellationException,
+                "Saving must be cancelled with the caller, but it completed normally: $thrown"
+            )
+            assertEquals(0, config.writes, "A queued write must not run when the caller is cancelled")
+            assertFalse(file.exists(), "A queued write must not create the config file")
+        } finally {
+            ConfigFile.scheduler = originalScheduler
+        }
+    }
+
+    @Test
+    @Order(Int.MAX_VALUE)
+    fun `saving still works after the scheduler was cancelled`() = runBlocking {
+        val config = TestConfigFile(file)
+
+        // Simulates a shutdown/restart that cancels the scheduler's job. The config I/O must not be
+        // attached to the scheduler's SupervisorJob, otherwise every save and reload from now on
+        // would throw a CancellationException.
+        (ConfigFile.scheduler.coroutineContext[Job] as CompletableJob).cancel()
+
+        config.setConfig(TestProperty.TOKEN, "secret-token")
+
+        assertEquals("secret-token", readConfig().getProperty(TestProperty.TOKEN.readableName.key))
+        assertNoTemporaryFilesLeft()
     }
 }
