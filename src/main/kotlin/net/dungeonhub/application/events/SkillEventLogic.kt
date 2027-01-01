@@ -69,7 +69,10 @@ object SkillEventLogic {
     }
 
     /**
-     * Extracts the XP of [skill] of a player from a profile snapshot.
+     * Extracts the XP of the skill of [skillType] of a player from a profile snapshot.
+     *
+     * The event type is resolved to the hypixel-wrapper skill with a `when` expression, so future
+     * event types only need one additional branch here.
      *
      * The XP is read from the underlying skill experience values of the member, not from
      * displayed skill levels. A member without an entry for the skill is treated as having
@@ -83,8 +86,20 @@ object SkillEventLogic {
         profiles: SkyblockProfiles,
         profileId: UUID,
         uuid: UUID,
-        skill: KnownSkill
+        skillType: SkillEventType
     ): Double? {
+        val skill = when (skillType) {
+            SkillEventType.CombatSkill -> KnownSkill.Combat
+            SkillEventType.CarpentrySkill -> KnownSkill.Carpentry
+            SkillEventType.ForagingSkill -> KnownSkill.Foraging
+            SkillEventType.TamingSkill -> KnownSkill.Taming
+            SkillEventType.EnchantingSkill -> KnownSkill.Enchanting
+            SkillEventType.FarmingSkill -> KnownSkill.Farming
+            SkillEventType.MiningSkill -> KnownSkill.Mining
+            SkillEventType.AlchemySkill -> KnownSkill.Alchemy
+            SkillEventType.FishingSkill -> KnownSkill.Fishing
+        }
+
         val profile = profiles.profiles.firstOrNull { it.profileId == profileId } ?: return null
         val member = profile.getCurrentMember(uuid) ?: return null
 
@@ -103,29 +118,21 @@ object SkillEventLogic {
     /**
      * Ranks the participants of a finished event by their gained XP in descending order.
      *
-     * Only participants with a valid [SkillEventResultStatus.OK] result are ranked. Ties are
+     * Only participants with a valid [SkillEventResultStatus.Ok] result are ranked. Ties are
      * broken deterministically by the Discord user id so the order is stable. Participants with
      * incomplete, invalid or pending results are returned separately in [LeaderboardResult.notRanked]
      * so they are not silently dropped.
      */
     fun rankParticipants(participants: List<SkillEventParticipantModel>): LeaderboardResult {
         val ranked = participants
-            .filter { it.resultStatus == SkillEventResultStatus.OK && it.gainedXp != null }
+            .filter { it.resultStatus == SkillEventResultStatus.Ok && it.gainedXp != null }
             .sortedWith(compareByDescending<SkillEventParticipantModel> { it.gainedXp }.thenBy { it.user.id })
             .mapIndexed { index, participant -> RankedParticipant(participant, index + 1) }
 
         val notRanked = participants
-            .filter { it.resultStatus != SkillEventResultStatus.OK || it.gainedXp == null }
+            .filter { it.resultStatus != SkillEventResultStatus.Ok || it.gainedXp == null }
             .sortedWith(compareBy<SkillEventParticipantModel> { it.resultStatus }.thenBy { it.user.id })
 
         return LeaderboardResult(ranked, notRanked)
     }
-}
-
-/**
- * Links a [SkillEventType] to the matching skill of the hypixel-wrapper. Event types are named
- * after their wrapper skill with a `Skill` suffix, so `CombatSkill` maps to [KnownSkill.Combat].
- */
-fun SkillEventType.toKnownSkill(): KnownSkill {
-    return KnownSkill.valueOf(name.removeSuffix("Skill"))
 }

@@ -7,6 +7,7 @@ import dev.kord.common.entity.Snowflake
 import dev.kord.common.entity.optional.Optional
 import dev.kord.core.behavior.createScheduledEvent
 import dev.kordex.core.utils.scheduling.Scheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.joinAll
@@ -142,9 +143,9 @@ object SkillEventService : StartupListener {
 
                     for (eventId in panel.objectIds) {
                         when (connection.getById(eventId)?.status) {
-                            SkillEventStatus.ACTIVE -> StaticMessageService.updateStaticMessage(panel)
+                            SkillEventStatus.Active -> StaticMessageService.updateStaticMessage(panel)
 
-                            SkillEventStatus.CANCELLED -> {
+                            SkillEventStatus.Cancelled -> {
                                 val updateModel = panel.getUpdateModel()
                                 updateModel.active = false
                                 staticConnection.updateStaticMessage(panel.id, updateModel)
@@ -173,11 +174,19 @@ object SkillEventService : StartupListener {
         }
     }
 
+    /** Cooldown between native Discord event creation retries of announced events. */
+    private val nativeEventRetryAttempts = mutableMapOf<Long, Instant>()
+
+    private fun shouldRetryNativeEvent(eventId: Long, now: Instant): Boolean {
+        val lastAttempt = nativeEventRetryAttempts[eventId] ?: return true
+        return !lastAttempt.isAfter(now.minus(Duration.ofMinutes(5)))
+    }
+
     private suspend fun processServerEvents(serverId: Long, now: Instant) {
         val connection = SkillEventConnection[serverId].authenticated()
 
-        val scheduled = connection.getAllEvents(SkillEventStatus.SCHEDULED) ?: return
-        val active = connection.getAllEvents(SkillEventStatus.ACTIVE) ?: return
+        val scheduled = connection.getAllEvents(SkillEventStatus.Scheduled) ?: return
+        val active = connection.getAllEvents(SkillEventStatus.Active) ?: return
 
         // announce new events in their Discord channel through a static event panel
         val panels = StaticMessageConnection[serverId].authenticated()
@@ -185,7 +194,26 @@ object SkillEventService : StartupListener {
         val panelEventIds = panels.flatMap { it.objectIds }.toSet()
 
         scheduled.filter { it.id !in panelEventIds }.forEach { event ->
-            announceEvent(serverId, event)
+            try {
+                announceEvent(serverId, event)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                logger.error("Couldn't announce skill event ${event.id} (${event.name}).", exception)
+            }
+        }
+
+        // retry native event creation of announced events that still miss it
+        scheduled.filter {
+            it.id in panelEventIds && it.discordEventId == null && it.startAt.isAfter(now)
+                    && shouldRetryNativeEvent(it.id, now)
+        }.forEach { event ->
+            nativeEventRetryAttempts[event.id] = now
+            val discordEventId = createNativeDiscordEvent(serverId, event)
+
+            if (discordEventId != null) {
+                connection.updateEvent(event.id, SkillEventUpdateModel(discordEventId = discordEventId))
+            }
         }
 
         for (event in scheduled + active) {
@@ -200,12 +228,12 @@ object SkillEventService : StartupListener {
     private suspend fun progressEvent(connection: SkillEventConnection, event: SkillEventModel, now: Instant) {
         var current = event
 
-        if (current.status == SkillEventStatus.SCHEDULED && !current.startAt.isAfter(now)) {
+        if (current.status == SkillEventStatus.Scheduled && !current.startAt.isAfter(now)) {
             startEvent(connection, current, now)
             current = connection.getById(current.id) ?: return
         }
 
-        if (current.status == SkillEventStatus.ACTIVE) {
+        if (current.status == SkillEventStatus.Active) {
             if (!current.startAt.plus(snapshotTolerance).isBefore(now)) {
                 retryStartingCaptures(connection, current, now)
             }
@@ -223,7 +251,16 @@ object SkillEventService : StartupListener {
      * disable the message through the static message features.
      */
     private suspend fun announceEvent(serverId: Long, event: SkillEventModel) {
-        val discordEventId = createNativeDiscordEvent(serverId, event)
+        // persist the native event id immediately so a later failure cannot duplicate it
+        if (event.discordEventId == null) {
+            val discordEventId = createNativeDiscordEvent(serverId, event)
+
+            if (discordEventId != null) {
+                SkillEventConnection[serverId].authenticated().updateEvent(
+                    event.id, SkillEventUpdateModel(discordEventId = discordEventId)
+                )
+            }
+        }
 
         val staticMessage = StaticMessageConnection[serverId].authenticated().createStaticMessage(
             StaticMessageCreationModel(
@@ -235,10 +272,6 @@ object SkillEventService : StartupListener {
             logger.warn("Couldn't create the static event panel of skill event ${event.id} (${event.name}).")
             return
         }
-
-        SkillEventConnection[serverId].authenticated().updateEvent(
-            event.id, SkillEventUpdateModel(discordEventId = discordEventId)
-        )
 
         logger.info("Announced skill event ${event.id} (${event.name}) in channel ${event.channelId}.")
     }
@@ -258,7 +291,7 @@ object SkillEventService : StartupListener {
                 scheduledStartTime = event.startAt.toKotlinInstant(),
                 entityType = ScheduledEntityType.External
             ) {
-                description = "Hypixel SkyBlock ${event.skill.toKnownSkill().name} competition!\n" +
+                description = "Hypixel SkyBlock ${event.skill.name.removeSuffix("Skill")} competition!\n" +
                         "Join with the button in the event announcement channel!"
                 scheduledEndTime = event.endAt.toKotlinInstant()
                 entityMetadata = GuildScheduledEventEntityMetadata(location = Optional("Hypixel SkyBlock"))
@@ -274,7 +307,7 @@ object SkillEventService : StartupListener {
 
         captureStartingXp(connection, event, connection.getParticipants(event.id) ?: return, now)
 
-        if (connection.updateEvent(event.id, SkillEventUpdateModel(status = SkillEventStatus.ACTIVE)) != null) {
+        if (connection.updateEvent(event.id, SkillEventUpdateModel(status = SkillEventStatus.Active)) != null) {
             logger.info("Skill event ${event.id} (${event.name}) is now active.")
             StaticMessageService.updateStaticMessages(
                 event.discordServer.id, StaticMessageType.SkillEventPanel, listOf(event.id)
@@ -298,23 +331,23 @@ object SkillEventService : StartupListener {
         captureEndingXp(connection, event, connection.getParticipants(event.id) ?: return, now)
 
         val participants = connection.getParticipants(event.id) ?: return
-        val allFinalized = participants.all { it.resultStatus != SkillEventResultStatus.PENDING }
+        val allFinalized = participants.all { it.resultStatus != SkillEventResultStatus.Pending }
         val graceExpired = !now.isBefore(event.endAt.plus(snapshotTolerance))
 
         // Wait out the tolerance window for failed ending captures, unless every participant
         // already has a final result. Afterwards remaining participants are marked incomplete.
         if (allFinalized || graceExpired) {
-            participants.filter { it.resultStatus == SkillEventResultStatus.PENDING }.forEach { participant ->
+            participants.filter { it.resultStatus == SkillEventResultStatus.Pending }.forEach { participant ->
                 val reason = if (participant.startingXp == null) {
-                    SkillEventResultReason.NO_STARTING_DATA
+                    SkillEventResultReason.NoStartingData
                 } else {
-                    SkillEventResultReason.NO_ENDING_SNAPSHOT
+                    SkillEventResultReason.NoEndingSnapshot
                 }
 
                 connection.updateParticipant(
                     event.id, participant.user.id,
                     SkillEventParticipantUpdateModel(
-                        resultStatus = SkillEventResultStatus.INCOMPLETE,
+                        resultStatus = SkillEventResultStatus.Incomplete,
                         resultReason = reason
                     )
                 )
@@ -326,7 +359,7 @@ object SkillEventService : StartupListener {
                 event.discordServer.id, StaticMessageType.SkillEventPanel, listOf(event.id)
             )
 
-            if (connection.updateEvent(event.id, SkillEventUpdateModel(status = SkillEventStatus.FINISHED)) != null) {
+            if (connection.updateEvent(event.id, SkillEventUpdateModel(status = SkillEventStatus.Finished)) != null) {
                 logger.info("Skill event ${event.id} (${event.name}) is now finished.")
             }
         }
@@ -365,8 +398,6 @@ object SkillEventService : StartupListener {
             return
         }
 
-        val skill = event.skill.toKnownSkill()
-
         // Auto-select the profile when the participant didn't pick one before the event started.
         val profileId = participant.selectedProfileId ?: run {
             val resolved = SkillEventLogic.resolveProfileId(
@@ -384,7 +415,7 @@ object SkillEventService : StartupListener {
         }
 
         val xp = profileId?.let {
-            SkillEventLogic.extractSkillXp(snapshot.value, it, uuid, skill)
+            SkillEventLogic.extractSkillXp(snapshot.value, it, uuid, event.skill)
         }
 
         if (profileId == null || xp == null) {
@@ -426,7 +457,7 @@ object SkillEventService : StartupListener {
         participant: SkillEventParticipantModel,
         now: Instant
     ) {
-        if (participant.resultStatus != SkillEventResultStatus.PENDING || !shouldAttemptCapture(event.id, participant, now)) return
+        if (participant.resultStatus != SkillEventResultStatus.Pending || !shouldAttemptCapture(event.id, participant, now)) return
 
         val startingXp = participant.startingXp
         val selectedProfileId = participant.selectedProfileId
@@ -435,8 +466,8 @@ object SkillEventService : StartupListener {
             connection.updateParticipant(
                 event.id, participant.user.id,
                 SkillEventParticipantUpdateModel(
-                    resultStatus = SkillEventResultStatus.INCOMPLETE,
-                    resultReason = SkillEventResultReason.NO_STARTING_DATA
+                    resultStatus = SkillEventResultStatus.Incomplete,
+                    resultReason = SkillEventResultReason.NoStartingData
                 )
             )
             return
@@ -452,9 +483,7 @@ object SkillEventService : StartupListener {
             return
         }
 
-        val skill = event.skill.toKnownSkill()
-
-        val endingXp = SkillEventLogic.extractSkillXp(snapshot.value, selectedProfileId, uuid, skill) ?: run {
+        val endingXp = SkillEventLogic.extractSkillXp(snapshot.value, selectedProfileId, uuid, event.skill) ?: run {
             recordCaptureAttempt(event.id, participant, now)
             return
         }
@@ -466,7 +495,7 @@ object SkillEventService : StartupListener {
                     endingXp = endingXp,
                     endingSnapshotAt = snapshot.timeAdded,
                     gainedXp = result.amount,
-                    resultStatus = SkillEventResultStatus.OK
+                    resultStatus = SkillEventResultStatus.Ok
                 )
             )
 
@@ -481,8 +510,8 @@ object SkillEventService : StartupListener {
                         endingXp = endingXp,
                         endingSnapshotAt = snapshot.timeAdded,
                         gainedXp = result.amount,
-                        resultStatus = SkillEventResultStatus.INVALID,
-                        resultReason = SkillEventResultReason.NEGATIVE_XP_GAIN
+                        resultStatus = SkillEventResultStatus.Invalid,
+                        resultReason = SkillEventResultReason.NegativeXpGain
                     )
                 )
             }
@@ -490,8 +519,8 @@ object SkillEventService : StartupListener {
             else -> connection.updateParticipant(
                 event.id, participant.user.id,
                 SkillEventParticipantUpdateModel(
-                    resultStatus = SkillEventResultStatus.INCOMPLETE,
-                    resultReason = SkillEventResultReason.NO_STARTING_DATA
+                    resultStatus = SkillEventResultStatus.Incomplete,
+                    resultReason = SkillEventResultReason.NoStartingData
                 )
             )
         }
@@ -540,23 +569,25 @@ object SkillEventService : StartupListener {
      * Calculates a provisional leaderboard for an active event from the latest available
      * snapshots. Provisional results are not persisted and must be clearly marked as such in
      * Discord. Participants without a snapshot after the event start are skipped.
+     *
+     * @return `null` when the participants couldn't be loaded from the backend, so that a
+     * failed request is not mistaken for an empty leaderboard.
      */
-    suspend fun getProvisionalEntries(event: SkillEventModel): List<Pair<SkillEventParticipantModel, Double>> {
+    suspend fun getProvisionalEntries(event: SkillEventModel): List<Pair<SkillEventParticipantModel, Double>>? {
         val cache = CacheApiClientProvider.client.skyblockProfilesCache
 
         val participants = SkillEventConnection[event.discordServer.id].authenticated()
-            .getParticipants(event.id) ?: return emptyList()
+            .getParticipants(event.id) ?: return null
 
         return participants
             .filter { it.startingXp != null && it.selectedProfileId != null }
             .mapNotNull { participant ->
                 val snapshot = cache.retrieveElement(participant.uuid) ?: return@mapNotNull null
-                val skill = event.skill.toKnownSkill()
 
                 if (snapshot.timeAdded.isBefore(event.startAt)) return@mapNotNull null
 
                 val xp = SkillEventLogic.extractSkillXp(
-                    snapshot.value, participant.selectedProfileId!!, participant.uuid, skill
+                    snapshot.value, participant.selectedProfileId!!, participant.uuid, event.skill
                 ) ?: return@mapNotNull null
 
                 when (val result = SkillEventLogic.calculateXpGain(participant.startingXp, xp)) {

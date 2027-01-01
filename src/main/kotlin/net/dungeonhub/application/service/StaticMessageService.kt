@@ -119,7 +119,7 @@ object StaticMessageService : StartupListener {
 
         return staticMessage.objectIds.any { eventId ->
             connection.getById(eventId)?.let { event ->
-                event.status == SkillEventStatus.SCHEDULED || event.status == SkillEventStatus.ACTIVE
+                event.status == SkillEventStatus.Scheduled || event.status == SkillEventStatus.Active
             } == true
         }
     }
@@ -288,7 +288,7 @@ object StaticMessageService : StartupListener {
                     for (eventWindow in events.windowed(5, 5, true)) {
                         actionRow {
                             for (event in eventWindow) {
-                                if (event.status == SkillEventStatus.SCHEDULED) {
+                                if (event.status == SkillEventStatus.Scheduled) {
                                     interactionButton(ButtonStyle.Success, "event_join:${event.id}") {
                                         label = "Join"
                                     }

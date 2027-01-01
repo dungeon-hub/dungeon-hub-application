@@ -147,7 +147,7 @@ class SkillEventInteraction : Extension() {
             ?.firstOrNull { it.user.id == userId }
 
         if (participant != null) {
-            if (event.status == SkillEventStatus.SCHEDULED) {
+            if (event.status == SkillEventStatus.Scheduled) {
                 showProfilePicker(interaction, event, participant, joining = false)
             } else {
                 interaction.respondEphemeral { addEmbed {
@@ -158,7 +158,7 @@ class SkillEventInteraction : Extension() {
             return
         }
 
-        if (event.status != SkillEventStatus.SCHEDULED) {
+        if (event.status != SkillEventStatus.Scheduled) {
             interaction.respondEphemeral { addEmbed {
                     color(EmbedColor.Negative)
                     description = "This event can't be joined anymore."
@@ -252,7 +252,7 @@ class SkillEventInteraction : Extension() {
             return
         }
 
-        if (event.status != SkillEventStatus.SCHEDULED) {
+        if (event.status != SkillEventStatus.Scheduled) {
             interaction.respondEphemeral { addEmbed {
                     color(EmbedColor.Negative)
                     description = "You can only leave an event before it starts."
@@ -290,20 +290,29 @@ class SkillEventInteraction : Extension() {
         }
 
         val embed = when (event.status) {
-            SkillEventStatus.SCHEDULED -> ApplicationService.embed.apply {
+            SkillEventStatus.Scheduled -> ApplicationService.embed.apply {
                 color(EmbedColor.Information)
                 description = "This event hasn't started yet."
             }
 
-            SkillEventStatus.CANCELLED -> ApplicationService.embed.apply {
+            SkillEventStatus.Cancelled -> ApplicationService.embed.apply {
                 color(EmbedColor.Information)
                 description = "This event was cancelled."
             }
 
-            SkillEventStatus.ACTIVE -> SkillEventEmbeds.buildProvisionalLeaderboard(event)
-            SkillEventStatus.FINISHED -> SkillEventEmbeds.buildFinalLeaderboard(
-                event, connection.getParticipants(event.id).orEmpty()
-            )
+            SkillEventStatus.Active -> SkillEventEmbeds.buildProvisionalLeaderboard(event)
+            SkillEventStatus.Finished -> {
+                val participants = connection.getParticipants(event.id)
+
+                if (participants == null) {
+                    ApplicationService.embed.apply {
+                        color(EmbedColor.Negative)
+                        description = "Couldn't load the leaderboard. Please try again later."
+                    }
+                } else {
+                    SkillEventEmbeds.buildFinalLeaderboard(event, participants)
+                }
+            }
         }
 
         interaction.respondEphemeral { embeds = mutableListOf(embed) }

@@ -152,8 +152,8 @@ class LeaderboardCommand : Extension() {
                     val connection = SkillEventConnection[guild?.id?.value!!.toLong()].authenticated()
 
                     val event = arguments.eventId?.toLongOrNull()?.let { connection.getById(it) }
-                        ?: connection.getAllEvents(SkillEventStatus.ACTIVE)?.firstOrNull()
-                        ?: connection.getAllEvents(SkillEventStatus.FINISHED)?.maxByOrNull { it.endAt }
+                        ?: connection.getAllEvents(SkillEventStatus.Active)?.firstOrNull()
+                        ?: connection.getAllEvents(SkillEventStatus.Finished)?.maxByOrNull { it.endAt }
 
                     if (event == null) {
                         respond {
@@ -166,17 +166,26 @@ class LeaderboardCommand : Extension() {
                     }
 
                     val embed = when (event.status) {
-                        SkillEventStatus.ACTIVE -> SkillEventEmbeds.buildProvisionalLeaderboard(event)
-                        SkillEventStatus.FINISHED -> SkillEventEmbeds.buildFinalLeaderboard(
-                            event, connection.getParticipants(event.id).orEmpty()
-                        )
+                        SkillEventStatus.Active -> SkillEventEmbeds.buildProvisionalLeaderboard(event)
+                        SkillEventStatus.Finished -> {
+                            val participants = connection.getParticipants(event.id)
 
-                        SkillEventStatus.SCHEDULED -> ApplicationService.embed.apply {
+                            if (participants == null) {
+                                ApplicationService.embed.apply {
+                                    color(EmbedColor.Negative)
+                                    description = "Couldn't load the leaderboard. Please try again later."
+                                }
+                            } else {
+                                SkillEventEmbeds.buildFinalLeaderboard(event, participants)
+                            }
+                        }
+
+                        SkillEventStatus.Scheduled -> ApplicationService.embed.apply {
                             color(EmbedColor.Information)
                             description = "This event hasn't started yet."
                         }
 
-                        SkillEventStatus.CANCELLED -> ApplicationService.embed.apply {
+                        SkillEventStatus.Cancelled -> ApplicationService.embed.apply {
                             color(EmbedColor.Information)
                             description = "This event was cancelled."
                         }

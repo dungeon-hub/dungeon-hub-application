@@ -1,6 +1,7 @@
 package net.dungeonhub.application.events
 
 import net.dungeonhub.enums.SkillEventResultStatus
+import net.dungeonhub.enums.SkillEventType
 import net.dungeonhub.hypixel.entities.skyblock.CurrentMember
 import net.dungeonhub.hypixel.entities.skyblock.KnownSkill
 import net.dungeonhub.hypixel.entities.skyblock.MemberLeveling
@@ -108,26 +109,26 @@ class SkillEventLogicTest {
             listOf(profile(profileId, members = listOf(member), selected = true))
         )
 
-        assertEquals(1234.5, SkillEventLogic.extractSkillXp(profiles, profileId, owner, KnownSkill.Farming))
-        assertEquals(42.0, SkillEventLogic.extractSkillXp(profiles, profileId, owner, KnownSkill.Mining))
+        assertEquals(1234.5, SkillEventLogic.extractSkillXp(profiles, profileId, owner, SkillEventType.FarmingSkill))
+        assertEquals(42.0, SkillEventLogic.extractSkillXp(profiles, profileId, owner, SkillEventType.MiningSkill))
 
         // a skill without an entry counts as 0 XP
-        assertEquals(0.0, SkillEventLogic.extractSkillXp(profiles, profileId, owner, KnownSkill.Combat))
+        assertEquals(0.0, SkillEventLogic.extractSkillXp(profiles, profileId, owner, SkillEventType.CombatSkill))
 
         // missing profile or missing member means missing data, not zero XP
-        assertNull(SkillEventLogic.extractSkillXp(profiles, otherProfileId, owner, KnownSkill.Farming))
-        assertNull(SkillEventLogic.extractSkillXp(profiles, profileId, UUID.randomUUID(), KnownSkill.Farming))
+        assertNull(SkillEventLogic.extractSkillXp(profiles, otherProfileId, owner, SkillEventType.FarmingSkill))
+        assertNull(SkillEventLogic.extractSkillXp(profiles, profileId, UUID.randomUUID(), SkillEventType.FarmingSkill))
     }
 
     @Test
     fun testRankParticipants() {
         val participants = listOf(
-            participant(userId = 1, gainedXp = 100.0, status = SkillEventResultStatus.OK),
-            participant(userId = 2, gainedXp = 300.0, status = SkillEventResultStatus.OK),
-            participant(userId = 3, gainedXp = 300.0, status = SkillEventResultStatus.OK),
-            participant(userId = 4, gainedXp = null, status = SkillEventResultStatus.INCOMPLETE),
-            participant(userId = 5, gainedXp = (-50.0), status = SkillEventResultStatus.INVALID),
-            participant(userId = 6, gainedXp = null, status = SkillEventResultStatus.PENDING)
+            participant(userId = 1, gainedXp = 100.0, status = SkillEventResultStatus.Ok),
+            participant(userId = 2, gainedXp = 300.0, status = SkillEventResultStatus.Ok),
+            participant(userId = 3, gainedXp = 300.0, status = SkillEventResultStatus.Ok),
+            participant(userId = 4, gainedXp = null, status = SkillEventResultStatus.Incomplete),
+            participant(userId = 5, gainedXp = (-50.0), status = SkillEventResultStatus.Invalid),
+            participant(userId = 6, gainedXp = null, status = SkillEventResultStatus.Pending)
         )
 
         val result = SkillEventLogic.rankParticipants(participants)
@@ -198,7 +199,7 @@ class SkillEventLogicTest {
                 discordServer = DiscordServerModel(1),
                 name = "Test Event",
                 skill = net.dungeonhub.enums.SkillEventType.FarmingSkill,
-                status = net.dungeonhub.enums.SkillEventStatus.FINISHED,
+                status = net.dungeonhub.enums.SkillEventStatus.Finished,
                 createdAt = now,
                 startAt = now,
                 endAt = now,

@@ -60,7 +60,7 @@ object SkillEventEmbeds {
         val embed = ApplicationService.embed
         embed.title = "Leaderboard | ${event.name}"
         embed.color(EmbedColor.Default)
-        embed.description = "${event.skill.toKnownSkill().name} event • started ${discordTimestamp(event.startAt)} " +
+        embed.description = "${event.skill.name.removeSuffix("Skill")} event • started ${discordTimestamp(event.startAt)} " +
                 "• ended ${discordTimestamp(event.endAt)} • duration " +
                 formatDuration(Duration.between(event.startAt, event.endAt))
 
@@ -106,6 +106,13 @@ object SkillEventEmbeds {
         val embed = ApplicationService.embed
         embed.title = "Provisional Leaderboard | ${event.name}"
         embed.color(EmbedColor.Default)
+
+        if (entries == null) {
+            embed.color(EmbedColor.Negative)
+            embed.description = "Couldn't load the provisional standings. Please try again later."
+            return embed
+        }
+
         embed.description = "Provisional standings — the final leaderboard is calculated " +
                 "when the event ends ${discordTimestamp(event.endAt)}."
 
@@ -131,30 +138,35 @@ object SkillEventEmbeds {
         embed.title = event.name
 
         when (event.status) {
-            SkillEventStatus.SCHEDULED -> {
+            SkillEventStatus.Scheduled -> {
                 embed.color(EmbedColor.Information)
-                embed.description = "Hypixel SkyBlock **${event.skill.toKnownSkill().name}** competition!\n" +
+                embed.description = "Hypixel SkyBlock **${event.skill.name.removeSuffix("Skill")}** competition!\n" +
                         "Join before the event starts ${discordTimestamp(event.startAt)}!\n" +
                         "It ends ${discordTimestamp(event.endAt)}."
             }
 
-            SkillEventStatus.ACTIVE -> {
+            SkillEventStatus.Active -> {
                 embed.color(EmbedColor.Positive)
-                embed.description = "Hypixel SkyBlock **${event.skill.toKnownSkill().name}** competition is running!\n" +
+                embed.description = "Hypixel SkyBlock **${event.skill.name.removeSuffix("Skill")}** competition is running!\n" +
                         "It ends ${discordTimestamp(event.endAt)}.\n" +
                         "Standings are provisional until the event ends."
 
                 val entries = SkillEventService.getProvisionalEntries(event)
-                addStandings(embed, entries.take(10))
 
-                if (entries.isEmpty()) {
-                    embed.description += "\nNo provisional results yet."
+                if (entries == null) {
+                    embed.description += "\nStandings couldn't be loaded right now."
+                } else {
+                    addStandings(embed, entries.take(10))
+
+                    if (entries.isEmpty()) {
+                        embed.description += "\nNo provisional results yet."
+                    }
                 }
             }
 
-            SkillEventStatus.FINISHED -> {
+            SkillEventStatus.Finished -> {
                 embed.color(EmbedColor.Default)
-                embed.description = "Hypixel SkyBlock **${event.skill.toKnownSkill().name}** competition has ended ${discordTimestamp(event.endAt)}."
+                embed.description = "Hypixel SkyBlock **${event.skill.name.removeSuffix("Skill")}** competition has ended ${discordTimestamp(event.endAt)}."
 
                 val result = SkillEventLogic.rankParticipants(participants)
                 addStandings(embed, result.ranked.take(10).map { it.participant to it.participant.gainedXp!! })
@@ -164,9 +176,9 @@ object SkillEventEmbeds {
                 }
             }
 
-            SkillEventStatus.CANCELLED -> {
+            SkillEventStatus.Cancelled -> {
                 embed.color(EmbedColor.Negative)
-                embed.description = "This ${event.skill.toKnownSkill().name} event was cancelled."
+                embed.description = "This ${event.skill.name.removeSuffix("Skill")} event was cancelled."
             }
         }
 
