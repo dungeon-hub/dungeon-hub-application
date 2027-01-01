@@ -101,6 +101,10 @@ object StaticMessageService : StartupListener {
     }
 
     suspend fun refreshAllStaticMessages() {
+        // skip this wave while the update queue still has pending entries, so periodic refreshes
+        // cannot pile up or starve the queue
+        if (staticMessageUpdates.isNotEmpty()) return
+
         val staticMessages = DiscordServerConnection.authenticated().findGlobalStaticMessages() ?: return
 
         for(staticMessage in staticMessages) {
@@ -213,6 +217,25 @@ object StaticMessageService : StartupListener {
             embeds = getStaticMessageEmbeds(staticMessage)
             setAdditionalMessageProperties(staticMessage)()
         }
+
+        deactivateCancelledSkillEventPanel(staticMessage)
+    }
+
+    /** Deactivates a skill event panel once its cancelled state was rendered successfully, so
+     * users see the cancellation instead of a stale panel with join buttons. */
+    private suspend fun deactivateCancelledSkillEventPanel(staticMessage: StaticMessageModel) {
+        if (staticMessage.staticMessageType != StaticMessageType.SkillEventPanel || hasLiveSkillEvent(staticMessage)) return
+
+        val connection = SkillEventConnection[staticMessage.server.id].authenticated()
+        val hasCancelledEvent = staticMessage.objectIds.any { eventId ->
+            connection.getById(eventId)?.status == SkillEventStatus.Cancelled
+        }
+
+        if (!hasCancelledEvent) return
+
+        val updateModel = staticMessage.getUpdateModel()
+        updateModel.active = false
+        StaticMessageConnection[staticMessage.server.id].authenticated().updateStaticMessage(staticMessage.id, updateModel)
     }
 
     suspend fun sendStaticMessage(connection: StaticMessageConnection, staticMessage: StaticMessageModel, channel: MessageChannelBehavior): StaticMessageModel {

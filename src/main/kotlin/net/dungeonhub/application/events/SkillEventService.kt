@@ -109,6 +109,11 @@ object SkillEventService : StartupListener {
             ?.let { Duration.ofMinutes(it.coerceAtLeast(1)) }
             ?: Duration.ofMinutes(30)
 
+    /** Whether native Discord server events are created for skill events
+     * (`skill-events.create-native-discord-event`, defaults to true). */
+    val nativeEventCreationEnabled: Boolean
+        get() = ConfigProperty.SKILL_EVENTS_CREATE_NATIVE_DISCORD_EVENT.value?.toBoolean() != false
+
     override suspend fun postStart() {
         if (::scheduler.isInitialized) {
             scheduler.cancel("Application was restarted.")
@@ -132,6 +137,10 @@ object SkillEventService : StartupListener {
      * that ended events never cause additional message updates.
      */
     private suspend fun updateEventPanels() {
+        // skip this wave while the update queue still has pending entries, so periodic updates
+        // cannot pile up or starve the queue
+        if (StaticMessageService.staticMessageUpdates.isNotEmpty()) return
+
         for (serverId in getServerIds()) {
             try {
                 val connection = SkillEventConnection[serverId].authenticated()
@@ -149,11 +158,7 @@ object SkillEventService : StartupListener {
 
                         SkillEventStatus.Cancelled in statuses && statuses.none {
                             it == SkillEventStatus.Active || it == SkillEventStatus.Scheduled
-                        } -> {
-                            val updateModel = panel.getUpdateModel()
-                            updateModel.active = false
-                            staticConnection.updateStaticMessage(panel.id, updateModel)
-                        }
+                        } -> StaticMessageService.updateStaticMessage(panel)
                     }
                 }
             } catch (exception: Exception) {
@@ -207,7 +212,7 @@ object SkillEventService : StartupListener {
         // retry native event creation of announced events that still miss it
         scheduled.filter {
             it.id in panelEventIds && it.discordEventId == null && it.startAt.isAfter(now)
-                    && shouldRetryNativeEvent(it.id, now)
+                    && nativeEventCreationEnabled && shouldRetryNativeEvent(it.id, now)
         }.forEach { event ->
             nativeEventRetryAttempts[event.id] = now
             val discordEventId = createNativeDiscordEvent(serverId, event)
@@ -287,6 +292,8 @@ object SkillEventService : StartupListener {
      * because the bot is missing the manage-events permission).
      */
     private suspend fun createNativeDiscordEvent(serverId: Long, event: SkillEventModel): Long? {
+        if (!nativeEventCreationEnabled) return null
+
         val guild = DiscordConnection.bot.kordRef.getGuildOrNull(Snowflake(serverId)) ?: return null
 
         return try {
