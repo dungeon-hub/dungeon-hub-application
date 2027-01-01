@@ -1,6 +1,6 @@
 [versions]
 dungeon-hub-api-client = "0.8.0"
-hypixel-wrapper = "0.8.0"
+hypixel-wrapper = "0.9.0"
 
 [libraries]
 dungeon-hub-api-client = { module = "net.dungeon-hub.api:client", version.ref = "dungeon-hub-api-client" }
