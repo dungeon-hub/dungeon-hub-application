@@ -26,7 +26,6 @@ enum class ConfigProperty(override val readableName: Key) : ChoiceEnum {
 
     //Skill events
     SKILL_EVENTS_SNAPSHOT_TOLERANCE("skill-events.snapshot-tolerance-minutes"),
-    SKILL_EVENTS_CREATE_NATIVE_DISCORD_EVENT("skill-events.create-native-discord-event"),
 
     SAFETY_API_KEY("safety-api.key"),
     SAFETY_API_URL("safety-api.url"),

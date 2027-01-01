@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import net.dungeonhub.application.config.ConfigProperty
 import net.dungeonhub.application.connection.DiscordConnection
+import net.dungeonhub.application.enums.ServerProperty
 import net.dungeonhub.application.loader.OnStart
 import net.dungeonhub.application.loader.StartPriority
 import net.dungeonhub.application.loader.StartupListener
@@ -109,10 +110,11 @@ object SkillEventService : StartupListener {
             ?.let { Duration.ofMinutes(it.coerceAtLeast(1)) }
             ?: Duration.ofMinutes(30)
 
-    /** Whether native Discord server events are created for skill events
-     * (`skill-events.create-native-discord-event`, defaults to true). */
-    val nativeEventCreationEnabled: Boolean
-        get() = ConfigProperty.SKILL_EVENTS_CREATE_NATIVE_DISCORD_EVENT.value?.toBoolean() != false
+    /** Whether native Discord server events are created for skill events of a server
+     * (`skill_events_native_events` server property, defaults to true). */
+    private fun nativeEventCreationEnabled(serverId: Long): Boolean {
+        return ServerProperty.SKILL_EVENTS_NATIVE_EVENTS.getValue(serverId) != "false"
+    }
 
     override suspend fun postStart() {
         if (::scheduler.isInitialized) {
@@ -212,7 +214,7 @@ object SkillEventService : StartupListener {
         // retry native event creation of announced events that still miss it
         scheduled.filter {
             it.id in panelEventIds && it.discordEventId == null && it.startAt.isAfter(now)
-                    && nativeEventCreationEnabled && shouldRetryNativeEvent(it.id, now)
+                    && nativeEventCreationEnabled(serverId) && shouldRetryNativeEvent(it.id, now)
         }.forEach { event ->
             nativeEventRetryAttempts[event.id] = now
             val discordEventId = createNativeDiscordEvent(serverId, event)
@@ -292,7 +294,7 @@ object SkillEventService : StartupListener {
      * because the bot is missing the manage-events permission).
      */
     private suspend fun createNativeDiscordEvent(serverId: Long, event: SkillEventModel): Long? {
-        if (!nativeEventCreationEnabled) return null
+        if (!nativeEventCreationEnabled(serverId)) return null
 
         val guild = DiscordConnection.bot.kordRef.getGuildOrNull(Snowflake(serverId)) ?: return null
 
