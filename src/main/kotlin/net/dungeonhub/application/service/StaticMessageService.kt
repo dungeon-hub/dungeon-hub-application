@@ -149,7 +149,10 @@ object StaticMessageService : StartupListener {
     }
 
     fun updateStaticMessage(staticMessage: StaticMessageModel) {
-        staticMessageUpdates.addFirst(staticMessage)
+        // queue each static message at most once; the worker reloads the latest record anyway
+        if (staticMessageUpdates.none { it.id == staticMessage.id }) {
+            staticMessageUpdates.addFirst(staticMessage)
+        }
     }
 
     suspend fun updateScoreLeaderboard(carryTypes: List<CarryTypeModel>) {

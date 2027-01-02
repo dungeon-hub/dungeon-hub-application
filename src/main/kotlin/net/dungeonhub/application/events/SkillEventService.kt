@@ -190,6 +190,29 @@ object SkillEventService : StartupListener {
         return !lastAttempt.isAfter(now.minus(Duration.ofMinutes(5)))
     }
 
+    /** Native Discord event ids that were created but could not be persisted to the backend yet. */
+    private val pendingNativeEventIds = mutableMapOf<Long, Long>()
+
+    /** Creates or reuses the native Discord event id of an event and persists it, so a failed
+     * write never causes a duplicate native event on a later attempt. */
+    private suspend fun ensureNativeDiscordEvent(connection: SkillEventConnection, serverId: Long,
+                                                  event: SkillEventModel) {
+        if (event.discordEventId != null) return
+
+        val discordEventId = pendingNativeEventIds[event.id]
+            ?: createNativeDiscordEvent(serverId, event)?.also { pendingNativeEventIds[event.id] = it }
+
+        if (discordEventId == null) return
+
+        val updated = connection.updateEvent(event.id, SkillEventUpdateModel(discordEventId = discordEventId))
+
+        if (updated != null) {
+            pendingNativeEventIds.remove(event.id)
+        } else {
+            logger.warn("Couldn't persist the native event id of skill event ${event.id}, retaining it for the next attempt.")
+        }
+    }
+
     private suspend fun processServerEvents(serverId: Long, now: Instant) {
         val connection = SkillEventConnection[serverId].authenticated()
 
@@ -217,11 +240,7 @@ object SkillEventService : StartupListener {
                     && nativeEventCreationEnabled(serverId) && shouldRetryNativeEvent(it.id, now)
         }.forEach { event ->
             nativeEventRetryAttempts[event.id] = now
-            val discordEventId = createNativeDiscordEvent(serverId, event)
-
-            if (discordEventId != null) {
-                connection.updateEvent(event.id, SkillEventUpdateModel(discordEventId = discordEventId))
-            }
+            ensureNativeDiscordEvent(connection, serverId, event)
         }
 
         for (event in scheduled + active) {
@@ -260,15 +279,7 @@ object SkillEventService : StartupListener {
      */
     private suspend fun announceEvent(serverId: Long, event: SkillEventModel) {
         // persist the native event id immediately so a later failure cannot duplicate it
-        if (event.discordEventId == null) {
-            val discordEventId = createNativeDiscordEvent(serverId, event)
-
-            if (discordEventId != null) {
-                SkillEventConnection[serverId].authenticated().updateEvent(
-                    event.id, SkillEventUpdateModel(discordEventId = discordEventId)
-                )
-            }
-        }
+        ensureNativeDiscordEvent(SkillEventConnection[serverId].authenticated(), serverId, event)
 
         val staticMessage = StaticMessageConnection[serverId].authenticated().createStaticMessage(
             StaticMessageCreationModel(
