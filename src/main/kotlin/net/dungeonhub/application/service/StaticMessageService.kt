@@ -68,6 +68,11 @@ object StaticMessageService : StartupListener {
     /** Discord message ids that were created but could not be persisted to the backend yet. */
     private val pendingMessageIds = mutableMapOf<Long, Long>()
 
+    /** In-memory retry counts of static message updates, capped at [MAX_REFRESH_ATTEMPTS]. */
+    private val refreshAttempts = mutableMapOf<Long, Int>()
+
+    private const val MAX_REFRESH_ATTEMPTS = 3
+
     val reputationLeaderboardDescription by lazy {
         "Check `/help topic:reputation` to see how you can gain reputation.\n" +
                 "To check your current score, use ${runBlocking { ApplicationService.getSlashCommandDisplay("leaderboard reputation") }}."
@@ -107,16 +112,30 @@ object StaticMessageService : StartupListener {
         val success = try {
             refreshStaticMessage(staticMessage)
         } catch (exception: RestRequestException) {
-            // a permanent Discord rejection will not succeed on retry
-            logger.error("Couldn't refresh the static message with id ${currentWave.id}.", exception)
-            true
+            if (exception.status == HttpStatusCode.TooManyRequests || exception.status.code in 500..599) {
+                false // transient, retried with a limit below
+            } else {
+                // a permanent Discord rejection will not succeed on retry
+                logger.error("Couldn't refresh the static message with id ${currentWave.id}.", exception)
+                true
+            }
         } catch (exception: Exception) {
             logger.error("Couldn't refresh the static message with id ${currentWave.id}.", exception)
             false
         }
 
-        if (!success) {
-            staticMessageUpdates.addLast(currentWave)
+        if (success) {
+            refreshAttempts.remove(currentWave.id)
+        } else {
+            val attempts = (refreshAttempts[currentWave.id] ?: 0) + 1
+
+            if (attempts >= MAX_REFRESH_ATTEMPTS) {
+                refreshAttempts.remove(currentWave.id)
+                logger.error("Giving up on static message ${currentWave.id} after $attempts attempts.")
+            } else {
+                refreshAttempts[currentWave.id] = attempts
+                staticMessageUpdates.addLast(currentWave)
+            }
         }
     }
 
