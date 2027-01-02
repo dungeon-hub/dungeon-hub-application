@@ -25,6 +25,7 @@ import net.dungeonhub.model.skill_event.SkillEventJoinModel
 import net.dungeonhub.model.skill_event.SkillEventModel
 import net.dungeonhub.model.skill_event.SkillEventParticipantModel
 import org.slf4j.LoggerFactory
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -84,6 +85,24 @@ class SkillEventInteraction : Extension() {
 
                 val guildId = event.interaction.guild.id.value.toLong()
                 val connection = SkillEventConnection[guildId].authenticated()
+
+                val skillEvent = connection.getById(eventId)
+
+                if (skillEvent == null) {
+                    response.respond { addEmbed {
+                        color(EmbedColor.Negative)
+                        description = "Couldn't load the event. Please try again later."
+                    } }
+                    return@action
+                }
+
+                if (!skillEvent.startAt.isAfter(Instant.now())) {
+                    response.respond { addEmbed {
+                        color(EmbedColor.Negative)
+                        description = "This event has already started."
+                    } }
+                    return@action
+                }
 
                 if (joining) {
                     val participant = connection.joinEvent(

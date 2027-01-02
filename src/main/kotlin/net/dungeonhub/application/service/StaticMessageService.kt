@@ -416,13 +416,7 @@ object StaticMessageService : StartupListener {
                 val embeds = staticMessage.objectIds.take(10).mapNotNull { eventId ->
                     connection.getById(eventId)?.let { event ->
                         val participants = connection.getParticipants(event.id)
-
-                        if (participants == null) {
-                            val embed = ApplicationService.embedWithoutTimestamp
-                            embed.color(EmbedColor.Negative)
-                            embed.description = "Couldn't load the participants of `${event.name}`."
-                            return@let embed
-                        }
+                            ?: throw IllegalStateException("Couldn't load the participants of `${event.name}`.")
 
                         SkillEventEmbeds.buildEventPanelEmbed(event, participants)
                     }
