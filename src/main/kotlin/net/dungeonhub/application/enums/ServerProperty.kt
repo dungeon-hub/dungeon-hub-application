@@ -29,6 +29,7 @@ enum class ServerProperty(
     COMPACT_LEADERBOARD("compact_leaderboard", ServerPropertyType.BOOLEAN),
     SCAN_MEDIA("scan_media", ServerPropertyType.BOOLEAN),
     TOTAL_SCORE_EVENT("total_score_event", ServerPropertyType.BOOLEAN),
+    SKILL_EVENTS_NATIVE_EVENTS("skill_events_native_events", ServerPropertyType.BOOLEAN),
 
     MODERATION_LOGS_CHANNEL("id_moderation_logs_channel", ServerPropertyType.CHANNEL),
     SCORE_LOGS_CHANNEL("id_score_logs_channel", ServerPropertyType.CHANNEL),

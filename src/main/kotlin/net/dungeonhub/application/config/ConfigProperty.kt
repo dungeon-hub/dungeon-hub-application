@@ -24,6 +24,9 @@ enum class ConfigProperty(override val readableName: Key) : ChoiceEnum {
     //External APIs
     HYPIXEL_API_KEY("hypixel-api.key"),
 
+    //Skill events
+    SKILL_EVENTS_SNAPSHOT_TOLERANCE("skill-events.snapshot-tolerance-minutes"),
+
     SAFETY_API_KEY("safety-api.key"),
     SAFETY_API_URL("safety-api.url"),
 

@@ -16,6 +16,7 @@ import dev.kordex.core.commands.Arguments
 import dev.kordex.core.commands.application.slash.converters.impl.stringChoice
 import dev.kordex.core.commands.application.slash.publicSubCommand
 import dev.kordex.core.commands.converters.impl.long
+import dev.kordex.core.commands.converters.impl.optionalBoolean
 import dev.kordex.core.commands.converters.impl.optionalChannel
 import dev.kordex.core.commands.converters.impl.string
 import dev.kordex.core.extensions.Extension
@@ -201,6 +202,7 @@ class StaticMessageCommand: Extension() {
 
                     val updateModel = staticMessage.getUpdateModel()
                     updateModel.embedOverride = arguments.embedOverride
+                    updateModel.active = arguments.active
 
                     val updatedStaticMessage = connection.updateStaticMessage(staticMessage.id, updateModel)
 
@@ -337,7 +339,6 @@ class StaticMessageCommand: Extension() {
         }
     }
 
-    // TODO add an option to disable the static message --> currently there's no way to disable sending it
     class StaticMessageEditArguments : Arguments() {
         val id by long {
             name = StaticMessage.Edit.Arguments.Id.name
@@ -347,6 +348,11 @@ class StaticMessageCommand: Extension() {
         val embedOverride by string {
             name = StaticMessage.Edit.Arguments.EmbedOverride.name
             description = StaticMessage.Edit.Arguments.EmbedOverride.description
+        }
+
+        val active by optionalBoolean {
+            name = StaticMessage.Edit.Arguments.Active.name
+            description = StaticMessage.Edit.Arguments.Active.description
         }
     }
 }

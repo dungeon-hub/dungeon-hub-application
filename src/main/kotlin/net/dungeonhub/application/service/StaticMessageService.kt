@@ -29,6 +29,7 @@ import net.dungeonhub.application.commands.addLeaderboardButtons
 import net.dungeonhub.application.connection.DiscordConnection
 import net.dungeonhub.application.connection.applyJson
 import net.dungeonhub.application.enums.EmbedColor
+import net.dungeonhub.application.events.SkillEventEmbeds
 import net.dungeonhub.application.enums.ServerProperty
 import net.dungeonhub.application.enums.getLeaderboardTitle
 import net.dungeonhub.application.exceptions.CommandExecutionException
@@ -37,9 +38,11 @@ import net.dungeonhub.application.loader.StartPriority
 import net.dungeonhub.application.loader.StartupListener
 import net.dungeonhub.application.misc.DhScheduler
 import net.dungeonhub.application.misc.ScoreLeaderboard
+import net.dungeonhub.application.service.ApplicationService
 import net.dungeonhub.application.service.ApplicationService.embed
 import net.dungeonhub.application.service.ApplicationService.footer
 import net.dungeonhub.connection.*
+import net.dungeonhub.enums.SkillEventStatus
 import net.dungeonhub.enums.ScoreType
 import net.dungeonhub.enums.StaticMessageType
 import net.dungeonhub.hypixel.service.FormattingService
@@ -61,6 +64,14 @@ object StaticMessageService : StartupListener {
     private val logger = LoggerFactory.getLogger(StaticMessageService::class.java)
     lateinit var scheduler: Scheduler
     val staticMessageUpdates = ConcurrentLinkedDeque<StaticMessageModel>()
+
+    /** Discord message ids that were created but could not be persisted to the backend yet. */
+    private val pendingMessageIds = mutableMapOf<Long, Long>()
+
+    /** In-memory retry counts of static message updates, capped at [MAX_REFRESH_ATTEMPTS]. */
+    private val refreshAttempts = mutableMapOf<Long, Int>()
+
+    private const val MAX_REFRESH_ATTEMPTS = 3
 
     val reputationLeaderboardDescription by lazy {
         "Check `/help topic:reputation` to see how you can gain reputation.\n" +
@@ -94,21 +105,73 @@ object StaticMessageService : StartupListener {
     private suspend fun staticMessageUpdateWave() {
         val currentWave = staticMessageUpdates.pollFirst() ?: return
 
-        refreshStaticMessage(currentWave)
+        // reload the latest record so a message id saved by another queued copy is not missed
+        val staticMessage = StaticMessageConnection[currentWave.server.id].authenticated()
+            .getById(currentWave.id) ?: currentWave
+
+        val success = try {
+            refreshStaticMessage(staticMessage)
+        } catch (exception: RestRequestException) {
+            if (exception.status == HttpStatusCode.TooManyRequests || exception.status.code in 500..599) {
+                false // transient, retried with a limit below
+            } else {
+                // a permanent Discord rejection will not succeed on retry
+                logger.error("Couldn't refresh the static message with id ${currentWave.id}.", exception)
+                true
+            }
+        } catch (exception: Exception) {
+            logger.error("Couldn't refresh the static message with id ${currentWave.id}.", exception)
+            false
+        }
+
+        if (success) {
+            refreshAttempts.remove(currentWave.id)
+        } else {
+            val attempts = (refreshAttempts[currentWave.id] ?: 0) + 1
+
+            if (attempts >= MAX_REFRESH_ATTEMPTS) {
+                refreshAttempts.remove(currentWave.id)
+                logger.error("Giving up on static message ${currentWave.id} after $attempts attempts.")
+            } else {
+                refreshAttempts[currentWave.id] = attempts
+                staticMessageUpdates.addLast(currentWave)
+            }
+        }
     }
 
     suspend fun refreshAllStaticMessages() {
+        // skip this wave while the update queue still has pending entries, so periodic refreshes
+        // cannot pile up or starve the queue
+        if (staticMessageUpdates.isNotEmpty()) return
+
         val staticMessages = DiscordServerConnection.authenticated().findGlobalStaticMessages() ?: return
 
         for(staticMessage in staticMessages) {
             if(!staticMessage.active) continue
 
+            // skill event panels of ended events are skipped so they don't cause message traffic
+            if(staticMessage.staticMessageType == StaticMessageType.SkillEventPanel && !hasLiveSkillEvent(staticMessage)) continue
+
             staticMessageUpdates.addLast(staticMessage)
         }
     }
 
+    /** Whether a skill event panel has at least one event that is still scheduled or active. */
+    private suspend fun hasLiveSkillEvent(staticMessage: StaticMessageModel): Boolean {
+        val connection = SkillEventConnection[staticMessage.server.id].authenticated()
+
+        return staticMessage.objectIds.any { eventId ->
+            connection.getById(eventId)?.let { event ->
+                event.status == SkillEventStatus.Scheduled || event.status == SkillEventStatus.Active
+            } == true
+        }
+    }
+
     fun updateStaticMessage(staticMessage: StaticMessageModel) {
-        staticMessageUpdates.addFirst(staticMessage)
+        // queue each static message at most once; the worker reloads the latest record anyway
+        if (staticMessageUpdates.none { it.id == staticMessage.id }) {
+            staticMessageUpdates.addFirst(staticMessage)
+        }
     }
 
     suspend fun updateScoreLeaderboard(carryTypes: List<CarryTypeModel>) {
@@ -134,8 +197,8 @@ object StaticMessageService : StartupListener {
         }
     }
 
-    suspend fun refreshStaticMessage(staticMessage: StaticMessageModel) {
-        if(!staticMessage.active) return
+    suspend fun refreshStaticMessage(staticMessage: StaticMessageModel): Boolean {
+        if(!staticMessage.active) return true
 
         val channel = try {
             DiscordConnection.bot.kordRef
@@ -146,7 +209,7 @@ object StaticMessageService : StartupListener {
                 null
             } else {
                 logger.error("Couldn't refresh the static message with id ${staticMessage.id}, retrying again later...", exception)
-                return
+                return false
             }
         }
 
@@ -157,16 +220,31 @@ object StaticMessageService : StartupListener {
             updateModel.active = false
             StaticMessageConnection[staticMessage.server.id].authenticated().updateStaticMessage(staticMessage.id, updateModel)
 
-            return
+            return true
         }
 
-        val originalMessage = staticMessage.messageId?.let {
+        // reuse message ids whose persist failed earlier instead of creating a duplicate message
+        val messageId = staticMessage.messageId ?: pendingMessageIds[staticMessage.id]
+        val originalMessage = messageId?.let {
             channel.getMessageOrNull(Snowflake(it))
         }
 
         var updatedStaticMessage = staticMessage
 
         val message = if(originalMessage != null) {
+            if(staticMessage.messageId == null && messageId != null) {
+                // persist the retained id again
+                val updateModel = staticMessage.getUpdateModel()
+                updateModel.messageId = messageId
+                val updated = StaticMessageConnection[staticMessage.server.id].authenticated()
+                    .updateStaticMessage(staticMessage.id, updateModel)
+
+                if (updated != null) {
+                    pendingMessageIds.remove(staticMessage.id)
+                    updatedStaticMessage = updated
+                }
+            }
+
             originalMessage
         } else {
             val createdMessage = try {
@@ -175,20 +253,36 @@ object StaticMessageService : StartupListener {
                         description = "Building static message..."
                     }
                 }
-            } catch (_: RestRequestException) {
+            } catch (exception: RestRequestException) {
+                if(exception.status == HttpStatusCode.Forbidden || exception.status == HttpStatusCode.NotFound) {
+                    return true
+                }
+
                 null
             }
 
             if(createdMessage != null) {
+                val createdId = createdMessage.id.value.toLong()
+                pendingMessageIds[staticMessage.id] = createdId
+
                 val updateModel = staticMessage.getUpdateModel()
-                updateModel.messageId = createdMessage.id.value.toLong()
-                updatedStaticMessage = StaticMessageConnection[staticMessage.server.id].authenticated().updateStaticMessage(staticMessage.id, updateModel) ?: staticMessage
+                updateModel.messageId = createdId
+                val updated = StaticMessageConnection[staticMessage.server.id].authenticated()
+                    .updateStaticMessage(staticMessage.id, updateModel)
+
+                if (updated != null) {
+                    pendingMessageIds.remove(staticMessage.id)
+                    updatedStaticMessage = updated
+                } else {
+                    logger.warn("Couldn't persist the message id of static message ${staticMessage.id}, retaining it for the next refresh.")
+                }
             }
 
             createdMessage
-        } ?: return
+        } ?: return false
 
         refreshStaticMessage(updatedStaticMessage, message)
+        return true
     }
 
     private suspend fun refreshStaticMessage(staticMessage: StaticMessageModel, message: MessageBehavior) {
@@ -196,6 +290,25 @@ object StaticMessageService : StartupListener {
             embeds = getStaticMessageEmbeds(staticMessage)
             setAdditionalMessageProperties(staticMessage)()
         }
+
+        deactivateCancelledSkillEventPanel(staticMessage)
+    }
+
+    /** Deactivates a skill event panel once its cancelled state was rendered successfully, so
+     * users see the cancellation instead of a stale panel with join buttons. */
+    private suspend fun deactivateCancelledSkillEventPanel(staticMessage: StaticMessageModel) {
+        if (staticMessage.staticMessageType != StaticMessageType.SkillEventPanel || hasLiveSkillEvent(staticMessage)) return
+
+        val connection = SkillEventConnection[staticMessage.server.id].authenticated()
+        val hasCancelledEvent = staticMessage.objectIds.any { eventId ->
+            connection.getById(eventId)?.status == SkillEventStatus.Cancelled
+        }
+
+        if (!hasCancelledEvent) return
+
+        val updateModel = staticMessage.getUpdateModel()
+        updateModel.active = false
+        StaticMessageConnection[staticMessage.server.id].authenticated().updateStaticMessage(staticMessage.id, updateModel)
     }
 
     suspend fun sendStaticMessage(connection: StaticMessageConnection, staticMessage: StaticMessageModel, channel: MessageChannelBehavior): StaticMessageModel {
@@ -262,11 +375,63 @@ object StaticMessageService : StartupListener {
                 // TODO maybe add a button "load-prices" --> that then opens a modal that lets you enter a number of carries, for which a price is then generated
                 return { }
             }
+
+            StaticMessageType.SkillEventPanel -> {
+                val connection = SkillEventConnection[staticMessage.server.id].authenticated()
+                val events = staticMessage.objectIds.mapNotNull { connection.getById(it) }
+
+                return {
+                    // Discord allows at most five buttons per action row, so the buttons of all
+                    // events are flattened and split into rows of five
+                    val buttons = events.flatMap { event ->
+                        buildList {
+                            if (event.status == SkillEventStatus.Scheduled) {
+                                add(Triple("event_join:${event.id}", ButtonStyle.Success, "Join"))
+                                add(Triple("event_leave:${event.id}", ButtonStyle.Danger, "Leave"))
+                            }
+
+                            add(Triple("event_leaderboard:${event.id}", ButtonStyle.Secondary, "Leaderboard"))
+                        }
+                    }
+
+                    for (buttonWindow in buttons.windowed(5, 5, true)) {
+                        actionRow {
+                            for ((id, style, label) in buttonWindow) {
+                                interactionButton(style, id) {
+                                    this.label = label
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     suspend fun getStaticMessageEmbeds(staticMessage: StaticMessageModel): MutableList<EmbedBuilder> {
         when (staticMessage.staticMessageType) {
+            StaticMessageType.SkillEventPanel -> {
+                val connection = SkillEventConnection[staticMessage.server.id].authenticated()
+                // Discord accepts at most ten embeds per message
+                val embeds = staticMessage.objectIds.take(10).mapNotNull { eventId ->
+                    connection.getById(eventId)?.let { event ->
+                        val participants = connection.getParticipants(event.id)
+                            ?: throw IllegalStateException("Couldn't load the participants of `${event.name}`.")
+
+                        SkillEventEmbeds.buildEventPanelEmbed(event, participants)
+                    }
+                }.toMutableList()
+
+                if (embeds.isEmpty()) {
+                    val embed = ApplicationService.embedWithoutTimestamp
+                    embed.color(EmbedColor.Negative)
+                    embed.description = "Couldn't load the skill event of this panel."
+                    embeds.add(embed)
+                }
+
+                return embeds
+            }
+
             StaticMessageType.ScoreLeaderboard -> {
                 val carryTypeConnection = CarryTypeConnection[staticMessage.server.id].authenticated()
                 val carryTypes = mutableListOf<CarryTypeModel>()
