@@ -2,6 +2,7 @@ package net.dungeonhub.application.commands
 
 import dev.kord.common.entity.ButtonStyle
 import dev.kord.core.behavior.interaction.respondEphemeral
+import dev.kord.core.behavior.interaction.response.respond
 import dev.kord.core.entity.interaction.ButtonInteraction
 import dev.kord.core.event.interaction.GuildButtonInteractionCreateEvent
 import dev.kord.core.event.interaction.GuildSelectMenuInteractionCreateEvent
@@ -70,6 +71,10 @@ class SkillEventInteraction : Extension() {
             }
 
             action {
+                // acknowledge the selection immediately so slow API calls cannot exceed the
+                // interaction response deadline
+                val response = event.interaction.deferEphemeralResponse()
+
                 val parts = event.interaction.componentId.split(":")
                 val eventId = parts.getOrNull(1)?.toLongOrNull() ?: return@action
                 val joining = parts[0] == "event_join_profile"
@@ -86,14 +91,14 @@ class SkillEventInteraction : Extension() {
                     )
 
                     if (participant == null) {
-                        event.interaction.respondEphemeral { addEmbed {
+                        response.respond { addEmbed {
                             color(EmbedColor.Negative)
                             description = "Couldn't join the event. The event may have already started."
                         } }
                         return@action
                     }
 
-                    event.interaction.respondEphemeral { addEmbed {
+                    response.respond { addEmbed {
                         color(EmbedColor.Positive)
                         description = "You joined `${participant.event.name}` with the selected SkyBlock profile! Good luck!"
                     } }
@@ -103,14 +108,14 @@ class SkillEventInteraction : Extension() {
                 val participant = connection.selectProfile(eventId, userId, profileId)
 
                 if (participant == null) {
-                    event.interaction.respondEphemeral { addEmbed {
+                    response.respond { addEmbed {
                         color(EmbedColor.Negative)
                         description = "Couldn't select the profile. The event may have already started."
                     } }
                     return@action
                 }
 
-                event.interaction.respondEphemeral { addEmbed {
+                response.respond { addEmbed {
                     color(EmbedColor.Positive)
                     description = "You will compete with the selected SkyBlock profile in this event."
                 } }

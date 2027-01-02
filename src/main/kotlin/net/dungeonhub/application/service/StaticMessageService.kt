@@ -65,6 +65,9 @@ object StaticMessageService : StartupListener {
     lateinit var scheduler: Scheduler
     val staticMessageUpdates = ConcurrentLinkedDeque<StaticMessageModel>()
 
+    /** Discord message ids that were created but could not be persisted to the backend yet. */
+    private val pendingMessageIds = mutableMapOf<Long, Long>()
+
     val reputationLeaderboardDescription by lazy {
         "Check `/help topic:reputation` to see how you can gain reputation.\n" +
                 "To check your current score, use ${runBlocking { ApplicationService.getSlashCommandDisplay("leaderboard reputation") }}."
@@ -97,7 +100,24 @@ object StaticMessageService : StartupListener {
     private suspend fun staticMessageUpdateWave() {
         val currentWave = staticMessageUpdates.pollFirst() ?: return
 
-        refreshStaticMessage(currentWave)
+        // reload the latest record so a message id saved by another queued copy is not missed
+        val staticMessage = StaticMessageConnection[currentWave.server.id].authenticated()
+            .getById(currentWave.id) ?: currentWave
+
+        val success = try {
+            refreshStaticMessage(staticMessage)
+        } catch (exception: RestRequestException) {
+            // a permanent Discord rejection will not succeed on retry
+            logger.error("Couldn't refresh the static message with id ${currentWave.id}.", exception)
+            true
+        } catch (exception: Exception) {
+            logger.error("Couldn't refresh the static message with id ${currentWave.id}.", exception)
+            false
+        }
+
+        if (!success) {
+            staticMessageUpdates.addLast(currentWave)
+        }
     }
 
     suspend fun refreshAllStaticMessages() {
@@ -155,8 +175,8 @@ object StaticMessageService : StartupListener {
         }
     }
 
-    suspend fun refreshStaticMessage(staticMessage: StaticMessageModel) {
-        if(!staticMessage.active) return
+    suspend fun refreshStaticMessage(staticMessage: StaticMessageModel): Boolean {
+        if(!staticMessage.active) return true
 
         val channel = try {
             DiscordConnection.bot.kordRef
@@ -167,7 +187,7 @@ object StaticMessageService : StartupListener {
                 null
             } else {
                 logger.error("Couldn't refresh the static message with id ${staticMessage.id}, retrying again later...", exception)
-                return
+                return false
             }
         }
 
@@ -178,16 +198,31 @@ object StaticMessageService : StartupListener {
             updateModel.active = false
             StaticMessageConnection[staticMessage.server.id].authenticated().updateStaticMessage(staticMessage.id, updateModel)
 
-            return
+            return true
         }
 
-        val originalMessage = staticMessage.messageId?.let {
+        // reuse message ids whose persist failed earlier instead of creating a duplicate message
+        val messageId = staticMessage.messageId ?: pendingMessageIds[staticMessage.id]
+        val originalMessage = messageId?.let {
             channel.getMessageOrNull(Snowflake(it))
         }
 
         var updatedStaticMessage = staticMessage
 
         val message = if(originalMessage != null) {
+            if(staticMessage.messageId == null && messageId != null) {
+                // persist the retained id again
+                val updateModel = staticMessage.getUpdateModel()
+                updateModel.messageId = messageId
+                val updated = StaticMessageConnection[staticMessage.server.id].authenticated()
+                    .updateStaticMessage(staticMessage.id, updateModel)
+
+                if (updated != null) {
+                    pendingMessageIds.remove(staticMessage.id)
+                    updatedStaticMessage = updated
+                }
+            }
+
             originalMessage
         } else {
             val createdMessage = try {
@@ -196,20 +231,36 @@ object StaticMessageService : StartupListener {
                         description = "Building static message..."
                     }
                 }
-            } catch (_: RestRequestException) {
+            } catch (exception: RestRequestException) {
+                if(exception.status == HttpStatusCode.Forbidden || exception.status == HttpStatusCode.NotFound) {
+                    return true
+                }
+
                 null
             }
 
             if(createdMessage != null) {
+                val createdId = createdMessage.id.value.toLong()
+                pendingMessageIds[staticMessage.id] = createdId
+
                 val updateModel = staticMessage.getUpdateModel()
-                updateModel.messageId = createdMessage.id.value.toLong()
-                updatedStaticMessage = StaticMessageConnection[staticMessage.server.id].authenticated().updateStaticMessage(staticMessage.id, updateModel) ?: staticMessage
+                updateModel.messageId = createdId
+                val updated = StaticMessageConnection[staticMessage.server.id].authenticated()
+                    .updateStaticMessage(staticMessage.id, updateModel)
+
+                if (updated != null) {
+                    pendingMessageIds.remove(staticMessage.id)
+                    updatedStaticMessage = updated
+                } else {
+                    logger.warn("Couldn't persist the message id of static message ${staticMessage.id}, retaining it for the next refresh.")
+                }
             }
 
             createdMessage
-        } ?: return
+        } ?: return false
 
         refreshStaticMessage(updatedStaticMessage, message)
+        return true
     }
 
     private suspend fun refreshStaticMessage(staticMessage: StaticMessageModel, message: MessageBehavior) {
