@@ -211,11 +211,10 @@ class SkillEventLogicTest {
             uuid = UUID.randomUUID(),
             selectedProfileId = null,
             joinedAt = now,
-            startingXp = gainedXp,
+            startingXp = gainedXp?.let { 1000.0 },
             startingSnapshotAt = null,
-            endingXp = gainedXp,
+            endingXp = gainedXp?.let { 1000.0 + it },
             endingSnapshotAt = null,
-            gainedXp = gainedXp,
             resultStatus = status,
             resultReason = null
         )

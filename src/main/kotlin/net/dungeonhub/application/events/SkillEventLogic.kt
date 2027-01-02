@@ -125,14 +125,22 @@ object SkillEventLogic {
      */
     fun rankParticipants(participants: List<SkillEventParticipantModel>): LeaderboardResult {
         val ranked = participants
-            .filter { it.resultStatus == SkillEventResultStatus.Ok && it.gainedXp != null }
-            .sortedWith(compareByDescending<SkillEventParticipantModel> { it.gainedXp }.thenBy { it.user.id })
+            .filter { it.resultStatus == SkillEventResultStatus.Ok && gainedXp(it) != null }
+            .sortedWith(compareByDescending<SkillEventParticipantModel> { gainedXp(it) }.thenBy { it.user.id })
             .mapIndexed { index, participant -> RankedParticipant(participant, index + 1) }
 
         val notRanked = participants
-            .filter { it.resultStatus != SkillEventResultStatus.Ok || it.gainedXp == null }
+            .filter { it.resultStatus != SkillEventResultStatus.Ok || gainedXp(it) == null }
             .sortedWith(compareBy<SkillEventParticipantModel> { it.resultStatus }.thenBy { it.user.id })
 
         return LeaderboardResult(ranked, notRanked)
+    }
+
+    /** The gained XP of a participant, derived from their starting and ending XP. */
+    fun gainedXp(participant: SkillEventParticipantModel): Double? {
+        val startingXp = participant.startingXp ?: return null
+        val endingXp = participant.endingXp ?: return null
+
+        return endingXp - startingXp
     }
 }

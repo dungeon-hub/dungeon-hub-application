@@ -512,7 +512,6 @@ object SkillEventService : StartupListener {
                 SkillEventParticipantUpdateModel(
                     endingXp = endingXp,
                     endingSnapshotAt = snapshot.timeAdded,
-                    gainedXp = result.amount,
                     resultStatus = SkillEventResultStatus.Ok
                 )
             )
@@ -527,7 +526,6 @@ object SkillEventService : StartupListener {
                     SkillEventParticipantUpdateModel(
                         endingXp = endingXp,
                         endingSnapshotAt = snapshot.timeAdded,
-                        gainedXp = result.amount,
                         resultStatus = SkillEventResultStatus.Invalid,
                         resultReason = SkillEventResultReason.NegativeXpGain
                     )

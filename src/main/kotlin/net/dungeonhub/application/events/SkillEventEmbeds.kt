@@ -72,7 +72,7 @@ object SkillEventEmbeds {
             val participant = entry.participant
 
             embed.field("#${entry.rank}", false) {
-                "${playerLabel(participant)} — +${formatXp(participant.gainedXp!!)} XP " +
+                "${playerLabel(participant)} — +${formatXp(SkillEventLogic.gainedXp(participant)!!)} XP " +
                         "(${formatXp(participant.startingXp!!)} → ${formatXp(participant.endingXp!!)})"
             }
         }
@@ -169,7 +169,7 @@ object SkillEventEmbeds {
                 embed.description = "Hypixel SkyBlock **${event.skill.name.removeSuffix("Skill")}** competition has ended ${discordTimestamp(event.endAt)}."
 
                 val result = SkillEventLogic.rankParticipants(participants)
-                addStandings(embed, result.ranked.take(10).map { it.participant to it.participant.gainedXp!! })
+                addStandings(embed, result.ranked.take(10).map { it.participant to SkillEventLogic.gainedXp(it.participant)!! })
 
                 if (result.ranked.isEmpty()) {
                     embed.description += "\nNo valid results."
